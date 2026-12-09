@@ -29,11 +29,14 @@ const STATIC_EDGE = 0.25; // static view: how far in from the top/bottom the fir
  * A mouse wheel or trackpad scroll is the same manual mode (lib/wheel.ts): each wheel
  * event moves the track at once (transition off, no fling — trackpads send their own
  * inertia), through the same rubber-band; ~150 ms without one counts as the release
- * (spring back, then the 5 s snap-back or onSettle). ctrl+wheel (zoom) and sideways
- * scrolling are left to the browser.
+ * (spring back, then the 5 s snap-back). ctrl+wheel (zoom) and sideways scrolling are
+ * left to the browser.
+ *
+ * Scrolling only ever browses (owner, 2026-12-09): a drag or a wheel never tells the
+ * parent anything. Only a tap on a line does (`onLineTap`).
  *
  * Without `nowPlayingRef` (the search screen: no playback to follow) the view is static:
- * it opens at the top, nothing is highlighted, and it only moves when dragged.
+ * it opens at the top, nothing is highlighted, and it only moves when scrolled.
  */
 export function LyricsView({
   lines,
@@ -45,7 +48,6 @@ export function LyricsView({
   nowPlayingRef,
   readPositionMs,
   onLineTap,
-  onSettle,
 }: {
   lines: LyricLine[];
   translationLines: LyricLine[];
@@ -56,13 +58,10 @@ export function LyricsView({
   nowPlayingRef?: React.RefObject<ClientNowPlaying | null>;
   /** A room supplies its own bounded, server-synchronized position. */
   readPositionMs?: () => number | null;
-  /** Following only: a tap on a line calls this (with the line) instead of snapping back
-   *  to the current line — the listen screen's "the song is here now". */
+  /** A tap on a line (not one that only stopped a glide or a wheel scroll) calls this
+   *  with the line: "this line is being sung now" — listen's correction, search's
+   *  play-along (static or following). Following, the view then snaps to the clock. */
   onLineTap?: (line: LyricLine) => void;
-  /** After a drag (static or following), the line that comes to rest at the centre —
-   *  the search screen's play-along: "this is being sung now". Replaces the 5 s
-   *  snap-back: the parent re-anchors its clock there instead. */
-  onSettle?: (line: LyricLine) => void;
 }) {
   const following = nowPlayingRef !== undefined || readPositionMs !== undefined;
   const syncOffsetRef = useRef(syncOffsetMs); // read by the tick; a change needs no restart
@@ -82,8 +81,6 @@ export function LyricsView({
   const tappedLineRef = useRef(-1); // the line under the finger at pointerdown
   const onLineTapRef = useRef(onLineTap);
   onLineTapRef.current = onLineTap;
-  const onSettleRef = useRef(onSettle);
-  onSettleRef.current = onSettle;
   const mountedRef = useRef(false);
   const prevLinesRef = useRef(lines);
   const glidingUntilRef = useRef(0); // performance.now() at which the current fling ends
@@ -202,18 +199,6 @@ export function LyricsView({
       return { min: Math.min(min, max), max };
     };
 
-    /** The line whose centre is at the viewport's centre when the track is at `offset`. */
-    const lineAt = (offset: number): LyricLine | undefined => {
-      let best = -1;
-      let bestDistance = Infinity;
-      lineElsRef.current.forEach((el, i) => {
-        if (!el || i >= lines.length) return;
-        const distance = Math.abs(-offset - (el.offsetTop + el.clientHeight / 2));
-        if (distance < bestDistance) [best, bestDistance] = [i, distance];
-      });
-      return lines[best];
-    };
-
     const moveTo = (offset: number, transition: string) => {
       currentOffsetRef.current = offset;
       const track = trackRef.current;
@@ -240,12 +225,6 @@ export function LyricsView({
     /** A drag let go or a wheel come to rest, `glideMs` before the track stops moving. */
     const released = (glideMs: number) => {
       glidingUntilRef.current = glideMs ? performance.now() + glideMs : 0;
-      if (onSettleRef.current) {
-        const resting = lineAt(currentOffsetRef.current); // where the glide will stop
-        if (resting) onSettleRef.current(resting);
-        if (following) resetToAuto();
-        return;
-      }
       if (following) scheduleResetTimer(glideMs); // 5s after it comes to rest, back to the current line
     };
 

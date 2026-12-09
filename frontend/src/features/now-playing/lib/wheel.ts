@@ -3,8 +3,9 @@
  * event moves the track by its deltaY at once (transition off), through the same
  * rubber-band as a drag. Trackpads send their own inertial tail as more wheel events,
  * so there is no fling on top. "Rest" is WHEEL_REST_MS without a wheel event; the
- * component then springs back from past the ends and starts the same 5 s snap-back
- * (or play-along's re-anchor) as a released drag.
+ * component then springs back from past the ends and, while following, starts the same
+ * 5 s snap-back as a released drag. Like a drag, it only browses: it never anchors
+ * play-along (owner, 2026-12-09 — only a tap on a line does).
  */
 import { rubberBand } from "./fling";
 

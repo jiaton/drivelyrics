@@ -2,12 +2,14 @@ import type { ReactNode } from "react";
 import { Badge, Group, NavLink, Stack, Text, ThemeIcon } from "@mantine/core";
 import { IconCheck } from "@tabler/icons-react";
 
-/** One song in a list (search results, the lyrics picker): title, artists · album, duration, source. */
+/** One song in a list (search results, the lyrics picker): title, artists · album (and an
+ *  optional note under them), duration, source. */
 export function SongRow({
   title,
   subtitle,
   duration,
   durationNote,
+  note,
   source,
   tag,
   highlightSource = false,
@@ -20,6 +22,9 @@ export function SongRow({
   duration: string;
   /** e.g. "(+39s)" against the track's own length; red when `durationOff`. */
   durationNote?: ReactNode;
+  /** A line of its own under the subtitle (e.g. the picker's red "Lyrics end at 2:10"),
+   *  so the title keeps its width on a phone. */
+  note?: ReactNode;
   source: string;
   /** A short mark beside the source, e.g. "No timing". */
   tag?: string;
@@ -36,7 +41,18 @@ export function SongRow({
       variant="light"
       noWrap
       label={title}
-      description={subtitle}
+      description={
+        note ? (
+          <Stack gap={0}>
+            <Text inherit truncate>
+              {subtitle}
+            </Text>
+            {note}
+          </Stack>
+        ) : (
+          subtitle
+        )
+      }
       leftSection={
         <ThemeIcon variant="transparent" size="sm">
           {selected ? <IconCheck size={18} /> : null}

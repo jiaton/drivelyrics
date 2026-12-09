@@ -143,11 +143,17 @@ export function SearchScreen() {
   const label = (source: string) => t.app.sourceNames[source] ?? source;
 
   if (song) {
-    const crowded = following || roomExists;
+    // Synced lyrics can follow, which adds "Start room": take the two-row phone layout
+    // from the start, so a tap that starts play-along doesn't move the lyrics.
+    const crowded = following || roomExists || !!lyrics?.synced;
+    // The follow state has one slot under the header, always a chip's height: the hint
+    // (or "No timing") while static, "Stop following" (and the room's line while
+    // hosting) once following — so starting or stopping play-along never moves the lyrics.
+    const status = !lyrics ? null : !lyrics.synced ? t.app.noTiming : !following ? ts.followHint : hosting ? roomText.host.following : null;
     return (
       <Stack h="100%" gap={0}>
-        {/* Following or hosting adds actions: on a phone the song keeps the first row
-            to itself and the actions get the second. */}
+        {/* Hosting (or being able to) adds actions: on a phone the song keeps the first
+            row to itself and the actions get the second (from the start for synced lyrics). */}
         <Flex px="md" py="sm" gap="sm" direction={crowded ? { base: "column", sm: "row" } : "row"}
           align={crowded ? { base: "stretch", sm: "center" } : "center"}>
           <Group gap="sm" wrap="nowrap" flex={1} miw={0}>
@@ -164,11 +170,6 @@ export function SearchScreen() {
                 {ts.translation}
               </ToggleChip>
             ) : null}
-            {following ? (
-              <ToggleChip pressed onClick={stopFollowing}>
-                {ts.stopFollow}
-              </ToggleChip>
-            ) : null}
             {lyrics?.cantonese ? (
               <ToggleChip pressed={preferences.show_jyutping} onClick={() => updatePreferences({ show_jyutping: !preferences.show_jyutping })}>
                 {ts.jyutping}
@@ -178,6 +179,19 @@ export function SearchScreen() {
             <ExitButton label={ts.exit} onClick={exit} />
           </Group>
         </Flex>
+        <Group justify="center" gap="xs" wrap="nowrap" mih="chip" px="md" mb="xs">
+          {hosting && following ? <IconLock size={14} color="var(--mantine-color-green-5)" aria-hidden /> : null}
+          {status ? (
+            <Text size="xs" c="dimmed" truncate miw={0}>
+              {status}
+            </Text>
+          ) : null}
+          {following ? (
+            <ToggleChip pressed onClick={stopFollowing}>
+              {ts.stopFollow}
+            </ToggleChip>
+          ) : null}
+        </Group>
         <LyricsArea>
           {songError ? (
             <Text c="red" px="xl" py="md">
@@ -194,22 +208,10 @@ export function SearchScreen() {
               showJyutping={preferences.show_jyutping}
               nowPlayingRef={following ? clockRef : undefined}
               syncOffsetMs={hosting ? preferences.sync_offset_ms : undefined}
-              onSettle={lyrics.synced ? anchor : undefined}
               onLineTap={lyrics.synced ? anchor : undefined}
             />
           )}
         </LyricsArea>
-        {hosting && following ? (
-          <Group justify="center" gap="xs" px="lg" py="xs">
-            <IconLock size={14} color="var(--mantine-color-green-5)" aria-hidden />
-            <Text size="xs" c="dimmed">{roomText.host.following}</Text>
-          </Group>
-        ) : null}
-        {lyrics && !following ? (
-          <Text size="xs" c="dimmed" ta="center" px="lg" py="xs">
-            {lyrics.synced ? ts.followHint : t.app.noTiming}
-          </Text>
-        ) : null}
       </Stack>
     );
   }

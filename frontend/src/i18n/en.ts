@@ -400,7 +400,7 @@ export const en = {
       failed: "Search failed. Try again.",
       translation: "Translation",
       jyutping: "Jyutping",
-      followHint: "Drag to — or tap — the line being sung: the lyrics follow along from there.",
+      followHint: "Tap a line to sing along from there",
       stopFollow: "Stop following",
       preview: "Preview lyrics",
       hidePreview: "Hide preview",

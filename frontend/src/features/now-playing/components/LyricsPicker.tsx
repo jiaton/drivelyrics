@@ -168,20 +168,18 @@ function CandidateRow({
       subtitle={`${c.artists.join(", ")}${c.album ? ` · ${c.album}` : ""}`}
       duration={formatDuration(c.duration_ms)}
       durationNote={
-        off || endsAt !== null ? (
-          <>
-            {off ? (
-              <Text size="sm" c={Math.abs(off) > 3 ? "red" : "dimmed"}>
-                ({off > 0 ? "+" : ""}
-                {off}s)
-              </Text>
-            ) : null}
-            {endsAt !== null ? (
-              <Text size="sm" c="red">
-                {fill(t.app.picker.lyricsEnd, { time: formatDuration(endsAt) })}
-              </Text>
-            ) : null}
-          </>
+        off ? (
+          <Text size="sm" c={Math.abs(off) > 3 ? "red" : "dimmed"}>
+            ({off > 0 ? "+" : ""}
+            {off}s)
+          </Text>
+        ) : null
+      }
+      note={
+        endsAt !== null ? (
+          <Text inherit c="red" truncate>
+            {fill(t.app.picker.lyricsEnd, { time: formatDuration(endsAt) })}
+          </Text>
         ) : null
       }
       source={sourceLabel}

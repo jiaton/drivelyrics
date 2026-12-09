@@ -58,6 +58,7 @@ export const theme = createTheme({
     rowText: "2.875rem", // 46 px: where a SongRow's text starts (NavLink padding + its left icon + gap); the search preview lines up with it
     field: "8.75rem", // a number field (limits on /feed)
     fieldLg: "12rem", // a name field next to its button
+    chip: "1.875rem", // 30 px: a ToggleChip's height (Button xs), for a slot that holds one or a line of text
     roomGuestPanel: "min(21rem, calc(100vw - 2rem))",
     measureSm: "26.25rem", // short centred text, the sign-in column
     measure: "35rem", // a hero paragraph

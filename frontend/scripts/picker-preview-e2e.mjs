@@ -157,6 +157,15 @@ try {
     await openCandidate("Harbor Lanterns (Short Mix)");
     await dialog.getByRole("button", { name: T.back }).click();
     await dialog.getByText(T.ends).waitFor();
+    // On its own line under the artist, so the title keeps its width.
+    const endsBox = await dialog.getByText(T.ends).boundingBox();
+    const row = dialog.locator("a, button").filter({ has: page.getByText(T.ends) });
+    const titleBox = await row.getByText("Harbor Lanterns (Short Mix)", { exact: true }).boundingBox();
+    assert.ok(endsBox.y >= titleBox.y + titleBox.height - 1, "lyrics-end note under the title");
+    // The note takes no width from the title: it gets as much as the row without one.
+    const labelWidth = (r) => r.locator(".mantine-NavLink-label").evaluate((el) => el.clientWidth);
+    const plain = dialog.locator("a, button").filter({ has: page.getByText("Harbor Lanterns", { exact: true }) });
+    assert.ok(await labelWidth(row) >= (await labelWidth(plain)) - 1, "title narrower than in a row without the note");
     await page.screenshot({ path: `${SHOTS}/${flow.id}-list.png` });
 
     // 5. Untimed: from the top, the "No timing" mark, nothing highlighted, no "Now".

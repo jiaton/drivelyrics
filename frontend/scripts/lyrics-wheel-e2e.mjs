@@ -3,7 +3,7 @@
 // backend/tests/fixtures/rooms_provider.py (a "wheel" search gets its two long songs)
 // and the built frontend. See AGENTS.md, "Manual scroll" and "Testing".
 //
-// Env: BASE (required), SHOTS=dir (screenshots), ONLY=now,search,untimed,guest,drag,others
+// Env: BASE (required), SHOTS=dir (screenshots), ONLY=now,search,tap,untimed,guest,drag,others
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
@@ -343,69 +343,198 @@ async function dragAndWheel(browser) {
   console.log("drag ↔ wheel: ok");
 }
 
+const HINT = { en: "Tap a line to sing along from there", zh: "点一句歌词，从那里开始跟唱" };
+const STOP = { en: "Stop following", zh: "停止跟随" };
+const writes = (page) => page.evaluate(() => window.anchorWrites);
+const anchorSaved = (page) => page.evaluate(() => localStorage.getItem("playalong"));
+const viewportBox = (page) => page.locator(".lyrics-viewport").boundingBox();
+
+/** Scrolling never starts play-along (owner, 2026-12-09): the view is still static,
+ *  nothing anchored, the hint still there. */
+async function stillStatic(page, label) {
+  await sleep(REST_MS + 500);
+  assert.equal(await page.locator(".lyrics-viewport.static").count(), 1, `${label}: started following`);
+  assert.equal(await page.getByRole("button", { name: STOP.en }).count(), 0, `${label}: Stop following shown`);
+  assert.equal(await writes(page), 0, `${label}: anchored`);
+  assert.equal(await active(page), null, `${label}: a line is highlighted`);
+  await page.getByText(HINT.en, { exact: true }).waitFor({ timeout: 100 });
+}
+
+/** A tap on the line `text`: following from it, the hint gone, the lyrics area unmoved. */
+async function tapLine(page, text, label) {
+  const box = await viewportBox(page);
+  const before = await writes(page);
+  await page.locator(".lyrics-line-text").getByText(text, { exact: true }).click();
+  await activeIs(page, text, 2_000);
+  assert.equal(await writes(page), before + 1, `${label}: one anchor`);
+  assert.deepEqual(await viewportBox(page), box, `${label}: the lyrics area moved`);
+}
+
 async function search(browser) {
   const page = await newPage(browser);
   await signIn(page, "wheel-search");
-  await page.goto(url(`/search?${new URLSearchParams({ q: "wheel", song: "netease:303" })}`));
+  const songUrl = url(`/search?${new URLSearchParams({ q: "wheel", song: "netease:303" })}`);
+  await page.goto(songUrl);
   await page.locator(".lyrics-viewport.static").waitFor();
   await page.locator(".lyrics-line-text").first().waitFor();
+  await page.getByText(HINT.en, { exact: true }).waitFor();
   await sleep(300);
-  const stop = page.getByRole("button", { name: "Stop following" });
+  const stop = page.getByRole("button", { name: STOP.en });
   assert.equal(await active(page), null);
-  // Static: a trackpad scroll; nothing re-anchors while it moves, once at rest.
+  // Static: a trackpad scroll and mouse notches only browse — and the view stays put.
   const start = await offset(page);
   await hoverLyrics(page);
-  const staticRests = await rests(page, () => trackpad(page, 1, 60));
-  assert.ok((await offset(page)) < start - 200, "static: lyrics moved");
+  await trackpad(page, 1, 60);
+  const moved = await offset(page);
+  assert.ok(moved < start - 200, "static: lyrics moved");
   await pageStill(page, "search static");
-  const centred = await centredLine(page);
+  await stillStatic(page, "static trackpad");
+  await mouseWheel(page, 2);
+  await stillStatic(page, "static mouse");
+  near(await offset(page), moved - 240, 1, "static: 2 notches");
+  // A mouse drag (with a fling) only browses too.
+  const vp = await viewportBox(page);
+  const [cx, cy] = [vp.x + vp.width / 2, vp.y + vp.height / 2];
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  for (let y = 0; y <= 150; y += 15) await page.mouse.move(cx, cy + y, { steps: 1 });
+  await page.mouse.up();
+  await sleep(1_500); // the glide
+  await stillStatic(page, "static mouse drag");
+  // Past the top: springs back to the first line a quarter down, nothing anchored.
+  await mouseWheel(page, -40);
+  await sleep(REST_MS + 400 + 700);
+  near(await offset(page), (await bounds(page)).max, 1, "static: sprang back to the first line");
+  await stillStatic(page, "static past the top");
+  await shot(page, "search-static-scrolled");
+  // A tap that only stops a wheel scroll isn't "this line": still static.
+  await mouseWheel(page, 2);
+  await page.locator(".lyrics-line-text").getByText(await centredLine(page), { exact: true }).click();
+  await stillStatic(page, "tap during a wheel scroll");
+  // A tap on a line: play-along from it.
+  await sleep(SNAP_MS + 500);
+  const tapped = await centredLine(page);
+  await tapLine(page, tapped, "static tap");
   await stop.waitFor();
-  await sleep(500);
-  assert.equal(await page.evaluate(() => window.anchorWrites), staticRests, "static: one re-anchor per rest");
-  assert.equal(await active(page), centred, "static: following from the line at the centre");
-  await shot(page, "search-static-anchored");
-  // Play-along: mouse notches freeze the highlight, re-anchor once at rest.
-  const following = await active(page);
-  await hoverLyrics(page);
-  const before = await page.evaluate(() => window.anchorWrites);
-  const notchRests = await rests(page, async () => {
+  assert.equal(await page.getByText(HINT.en, { exact: true }).count(), 0, "hint gone while following");
+  const anchor = await anchorSaved(page);
+  await shot(page, "search-tapped");
+  // While following: mouse notches freeze the highlight, nothing re-anchors, and the
+  // view snaps back to the clock 5 s after the rest — like the now-playing screen.
+  for (const pattern of ["mouse", "trackpad"]) {
+    await sleep(1_000); // let the tap's glide finish
+    await hoverLyrics(page);
     await page.mouse.wheel(0, 120);
-    assert.equal(await active(page), following, "play-along: highlight frozen while wheeling");
-    await mouseWheel(page, 2);
-  });
-  const resting = await centredLine(page);
-  assert.notEqual(resting, following);
-  await sleep(REST_MS + 400);
-  assert.equal(await page.evaluate(() => window.anchorWrites), before + notchRests, "play-along: one re-anchor at rest");
-  assert.equal(await active(page), resting, "play-along: re-anchored on the line at rest");
-  await pageStill(page, "search play-along");
+    const frozen = await active(page);
+    if (pattern === "mouse") await mouseWheel(page, 2);
+    else await trackpad(page, 1, 30);
+    const wheeled = await offset(page);
+    await sleep(2_000);
+    assert.equal(await active(page), frozen, `play-along ${pattern}: highlight frozen`);
+    assert.equal(await writes(page), 1, `play-along ${pattern}: re-anchored`);
+    const back = await untilMoves(page, wheeled);
+    console.log(`search play-along ${pattern}: snap-back ${Math.round(back)} ms after the last wheel event`);
+    assert.ok(back > SNAP_MS && back < SNAP_MS + REST_MS + 1500, `play-along ${pattern}: snap-back after ${back}`);
+    assert.equal(await anchorSaved(page), anchor, `play-along ${pattern}: anchor changed`);
+    await pageStill(page, `search play-along ${pattern}`);
+  }
+  // A drag while following: the same.
+  await sleep(1_000);
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  for (let y = 0; y <= 120; y += 12) await page.mouse.move(cx, cy - y, { steps: 1 });
+  await sleep(200);
+  await page.mouse.up();
+  const dragged = await offset(page);
+  await sleep(2_000);
+  assert.equal(await writes(page), 1, "play-along drag: re-anchored");
+  near(await offset(page), dragged, 1, "play-along drag: stays until the snap-back");
+  await page.waitForFunction((y) => {
+    const t = getComputedStyle(document.querySelector(".lyrics-track")).transform;
+    return Math.abs(new DOMMatrixReadOnly(t).m42 - y) > 1;
+  }, dragged, { timeout: SNAP_MS + 2_000 });
+  // A tap on another line re-anchors there.
+  await sleep(1_000);
+  const lines = await page.locator(".lyrics-line-text").allTextContents();
+  const now = await active(page);
+  const other = lines[Math.max(0, lines.indexOf(now) - 2)];
+  assert.notEqual(other, now);
+  await tapLine(page, other, "play-along tap");
+  assert.notEqual(await anchorSaved(page), anchor, "play-along tap: anchor unchanged");
   await shot(page, "search-playalong-reanchored");
-  // A trackpad in play-along: still once.
-  const writes3 = await page.evaluate(() => window.anchorWrites);
-  const padRests = await rests(page, () => trackpad(page, -1, 30));
-  await sleep(REST_MS + 400);
-  assert.equal(await page.evaluate(() => window.anchorWrites), writes3 + padRests, "play-along trackpad: one re-anchor per rest");
   await stop.click();
   await page.locator(".lyrics-viewport.static").waitFor();
-  await checkLeftAlone(page, "search static"); // (its plain wheel re-anchors again, like a drag)
-  // Wheeled past the top: springs back (static: first line a quarter down) and the
-  // play-along starts from the line then at the centre, as after a drag there.
-  await stop.click();
-  await page.locator(".lyrics-viewport.static").waitFor();
-  const writes = await page.evaluate(() => window.anchorWrites);
-  const { max } = await bounds(page);
-  const expected = await page.evaluate((max) => [...document.querySelectorAll(".lyrics-line")]
-    .map((el) => ({ text: el.querySelector(".lyrics-line-text").textContent, d: Math.abs(-max - (el.offsetTop + el.clientHeight / 2)) }))
-    .sort((a, b) => a.d - b.d)[0].text, max);
-  await hoverLyrics(page);
-  const topRests = await rests(page, () => mouseWheel(page, -40));
-  await activeIs(page, expected);
-  await shot(page, "search-past-top");
-  assert.equal(await page.evaluate(() => window.anchorWrites), writes + topRests, "past the top: one re-anchor per rest");
-  await pageStill(page, "search past the top");
+  await page.getByText(HINT.en, { exact: true }).waitFor();
+  await page.evaluate(() => { window.anchorWrites = 0; });
+  await checkLeftAlone(page, "search static");
+  await stillStatic(page, "after stop");
   assert.deepEqual(page.errors, []);
+
+  // A touch drag on a phone only browses; a touch tap starts following.
+  const phone = await newPage(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "en-US" });
+  await phone.context().addCookies(await page.context().cookies());
+  await phone.goto(songUrl);
+  await phone.locator(".lyrics-line-text").first().waitFor();
+  await phone.getByText(HINT.en, { exact: true }).waitFor();
+  await sleep(300);
+  const pb = await viewportBox(phone);
+  const client = await phone.context().newCDPSession(phone);
+  const touch = (type, y) => client.send("Input.dispatchTouchEvent", {
+    type, touchPoints: type === "touchEnd" ? [] : [{ x: pb.x + pb.width / 2, y: pb.y + pb.height / 2 + y }],
+  });
+  const before = await offset(phone);
+  await touch("touchStart", 0);
+  for (let y = 10; y <= 150; y += 10) await touch("touchMove", -y);
+  await touch("touchEnd", 0);
+  await sleep(1_500);
+  assert.ok((await offset(phone)) < before - 100, "phone: touch drag moved the lyrics");
+  await stillStatic(phone, "phone touch drag");
+  const touched = await centredLine(phone);
+  await touch("touchStart", 0);
+  await touch("touchEnd", 0);
+  await activeIs(phone, touched, 2_000);
+  assert.equal(await writes(phone), 1, "phone: touch tap anchors");
+  assert.deepEqual(await viewportBox(phone), pb, "phone: the lyrics area moved");
+  assert.deepEqual(phone.errors, []);
+  await phone.context().close();
   await page.context().close();
   console.log("search: ok");
+}
+
+/** The hint and the tap, car and phone × EN/ZH: the hint under the header, gone once
+ *  following, and the lyrics area exactly where it was. */
+async function tap(browser) {
+  for (const [device, viewport] of [["car", { width: 1180, height: 800 }], ["phone", { width: 390, height: 844 }]]) {
+    for (const lang of ["en", "zh"]) {
+      const phone = device === "phone";
+      const page = await newPage(browser, { viewport, locale: lang === "zh" ? "zh-CN" : "en-US", isMobile: phone, hasTouch: phone, deviceScaleFactor: phone ? 3 : 1 });
+      await signIn(page, `wheel-tap-${device}-${lang}`);
+      await page.goto(url(`/search?${new URLSearchParams({ q: "wheel", song: "netease:303" })}`));
+      await page.locator(".lyrics-line-text").first().waitFor();
+      const hint = page.getByText(HINT[lang], { exact: true });
+      await hint.waitFor();
+      await sleep(500);
+      const header = await page.getByText("Wheel Of Lanterns", { exact: false }).first().boundingBox();
+      const hintBox = await hint.boundingBox();
+      const box = await viewportBox(page);
+      assert.ok(hintBox.y > header.y && hintBox.y + hintBox.height <= box.y + 1, `${device}-${lang}: hint between header and lyrics`);
+      await shot(page, `tap-${device}-${lang}-static`);
+      const line = LINE(3);
+      if (phone) await page.locator(".lyrics-line-text").getByText(line, { exact: true }).tap();
+      else await page.locator(".lyrics-line-text").getByText(line, { exact: true }).click();
+      await activeIs(page, line, 2_000);
+      await page.getByRole("button", { name: STOP[lang] }).waitFor();
+      await sleep(1_000);
+      await shot(page, `tap-${device}-${lang}-following`);
+      assert.equal(await hint.count(), 0, `${device}-${lang}: hint still shown`);
+      assert.deepEqual(await viewportBox(page), box, `${device}-${lang}: the lyrics area moved`);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      assert.ok(!overflow, `${device}-${lang}: sideways overflow`);
+      assert.deepEqual(page.errors, []);
+      await page.context().close();
+    }
+  }
+  console.log("tap: ok");
 }
 
 async function untimed(browser) {
@@ -561,6 +690,7 @@ try {
   if (run("now")) await (await nowPlaying(browser)).context().close();
   if (run("drag")) await dragAndWheel(browser);
   if (run("search")) await search(browser);
+  if (run("tap")) await tap(browser);
   if (run("untimed")) await untimed(browser);
   if (run("guest")) await guest(browser);
   if (run("others")) await others(browser);

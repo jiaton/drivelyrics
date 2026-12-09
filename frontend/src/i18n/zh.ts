@@ -389,7 +389,7 @@ export const zh: Dictionary = {
       failed: "搜索失败，请再试一次。",
       translation: "翻译",
       jyutping: "粤拼",
-      followHint: "拖到（或点一下）正在唱的那一行，歌词就从那里开始自动滚动。",
+      followHint: "点一句歌词，从那里开始跟唱",
       stopFollow: "停止跟随",
       preview: "预览歌词",
       hidePreview: "收起预览",
