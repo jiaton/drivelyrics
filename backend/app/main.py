@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -17,6 +19,8 @@ from app.feed.routes import router as feed_router
 from app.feed.schemas import FeedEvent, FetchEvent, PingEvent, StopEvent
 from app.lyrics.routes import router as lyrics_router
 from app.nowplaying.routes import router as nowplaying_router
+from app.rooms.routes import rooms, router as rooms_router
+from app.rooms.schemas import RoomSnapshot
 from app.recognize.routes import router as recognize_router
 from app.preferences.routes import router as preferences_router
 from app.spotify.routes import pollers
@@ -31,9 +35,16 @@ async def lifespan(app: FastAPI):
     init_db()
     with Session(engine) as db:
         prune_dead_sessions(db)
-    yield
-    await pollers.stop_all()
-    await feeds.stop_all()
+    maintenance = asyncio.create_task(rooms.runtime.maintain())
+    try:
+        yield
+    finally:
+        maintenance.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await maintenance
+        await rooms.runtime.stop()
+        await pollers.stop_all()
+        await feeds.stop_all()
 
 
 app = FastAPI(title="lyric", lifespan=lifespan)
@@ -48,7 +59,8 @@ app.include_router(account_router)
 app.include_router(feed_router)
 app.include_router(nowplaying_router)
 app.include_router(recognize_router)
-app.openapi = with_stream_schemas(app, [NowPlayingResponse, FeedEvent, FetchEvent, StopEvent, PingEvent])  # type: ignore[method-assign]
+app.include_router(rooms_router)
+app.openapi = with_stream_schemas(app, [NowPlayingResponse, FeedEvent, FetchEvent, StopEvent, PingEvent, RoomSnapshot])  # type: ignore[method-assign]
 
 
 @app.get("/health")

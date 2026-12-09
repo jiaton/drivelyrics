@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../../lib/api";
+import { retryLoad } from "../../../lib/retry";
 import type { LyricsPayload, TrackRef } from "../types";
 
 export interface LyricsData {
@@ -10,9 +10,11 @@ export interface LyricsData {
   manual: boolean;
   cantonese: boolean;
   romanizationLines: LyricsPayload["romanization_lines"];
+  /** false: plain lyrics, each line's `t` is its index — shown static, never followed. */
+  synced: boolean;
 }
 
-const EMPTY: LyricsData = { lines: [], translationLines: [], source: "", songId: "", manual: false, cantonese: false, romanizationLines: [] };
+const EMPTY: LyricsData = { lines: [], translationLines: [], source: "", songId: "", manual: false, cantonese: false, romanizationLines: [], synced: true };
 
 export function toLyricsData(body: LyricsPayload): LyricsData {
   return {
@@ -23,6 +25,7 @@ export function toLyricsData(body: LyricsPayload): LyricsData {
     manual: body.manual,
     cantonese: body.cantonese,
     romanizationLines: body.romanization_lines,
+    synced: body.synced,
   };
 }
 
@@ -43,7 +46,9 @@ const cache = new Map<string, LyricsData>();
  * preferences have loaded, or the first fetch uses the defaults and is thrown away.
  */
 export function useLyrics(track: TrackRef | null, sourceKey: string) {
-  const [data, setData] = useState<LyricsData>(EMPTY);
+  const [{ data, dataKey }, setData] = useState<{ data: LyricsData; dataKey: string | null }>({
+    data: EMPTY, dataKey: null,
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trackId = track?.trackId ?? null;
@@ -51,40 +56,37 @@ export function useLyrics(track: TrackRef | null, sourceKey: string) {
 
   useEffect(() => {
     if (!track) {
-      setData(EMPTY);
+      setData((current) => current.dataKey === null ? current : { data: EMPTY, dataKey: null });
       return;
     }
 
     const cached = cache.get(key!);
     if (cached) {
-      setData(cached);
+      setData((current) => current.dataKey === key && current.data === cached ? current : { data: cached, dataKey: key });
       setError(null);
       return;
     }
 
-    let cancelled = false;
     setLoading(true);
     setError(null);
-
-    api<LyricsPayload>(`/api/lyrics?${trackParams(track)}`)
-      .then((body) => {
-        if (cancelled) return;
+    // Retried like the other first loads (lib/retry): the stream can deliver a track
+    // while the car's connection is still flaky. An error shows only after a while, and
+    // a later success replaces it.
+    return retryLoad<LyricsPayload>(`/api/lyrics?${trackParams(track)}`, {}, {
+      onValue: (body) => {
         const result = toLyricsData(body);
         // Don't pin an empty result: a provider outage isn't cached server-side
         // either, so the next song change back here should ask again.
         if (result.lines.length > 0) cache.set(key!, result);
-        setData(result);
-      })
-      .catch((err: Error) => {
-        if (!cancelled) setError(err.message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+        setData({ data: result, dataKey: key });
+        setError(null);
+        setLoading(false);
+      },
+      onError: (err) => {
+        setError(err.message);
+        setLoading(false);
+      },
+    });
     // Only a track or source change refetches; title/artist/duration are fixed per id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -95,10 +97,10 @@ export function useLyrics(track: TrackRef | null, sourceKey: string) {
     (id: string, next: LyricsData) => {
       for (const k of [...cache.keys()]) if (k.startsWith(`${id}|`)) cache.delete(k);
       cache.set(`${id}|${sourceKey}`, next);
-      if (id === trackId) setData(next);
+      if (id === trackId) setData({ data: next, dataKey: `${id}|${sourceKey}` });
     },
     [trackId, sourceKey],
   );
 
-  return { ...data, loading, error, replace };
+  return { ...data, loading, error, replace, resolved: key !== null && dataKey === key };
 }

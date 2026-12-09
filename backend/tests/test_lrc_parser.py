@@ -54,3 +54,18 @@ def test_frac_digit_counts_are_all_handled():
     assert parse_lrc("[00:01.5]a")[0]["t"] == 1500
     assert parse_lrc("[00:01.50]a")[0]["t"] == 1500
     assert parse_lrc("[00:01.500]a")[0]["t"] == 1500
+
+
+def test_untimed_and_all_zero_lyrics_are_not_synced():
+    from app.lyrics.lrc_parser import is_synced, parse_plain
+
+    assert is_synced("[00:01.00]a\n[00:02.00]b")
+    assert not is_synced("a\nb")
+    assert not is_synced("[00:00.00]a\n[00:00.00]b")
+    assert not is_synced("[00:00.00-1] 作词 : X\n[00:00.00-1] 作曲 : Y")
+    assert parse_plain("[ar:Someone]\n[00:00.00-1] 作曲 : Y\n[Chorus]\n\nLa la\n[00:00.00]Da da\n\n\nEnd\n\n") == [
+        {"t": 0, "text": "La la"},
+        {"t": 1, "text": "Da da"},
+        {"t": 2, "text": ""},
+        {"t": 3, "text": "End"},
+    ]

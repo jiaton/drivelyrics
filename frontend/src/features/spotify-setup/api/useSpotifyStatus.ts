@@ -1,29 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
 import { api } from "../../../lib/api";
+import { useServerValue } from "../../../lib/useServerValue";
 import type { SpotifyStatus } from "../types";
 
 export function useSpotifyStatus() {
-  const [status, setStatus] = useState<SpotifyStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(() => {
-    api<SpotifyStatus>("/api/spotify/status")
-      .then((body) => {
-        setStatus(body);
-        setError(null);
-      })
-      .catch((err: Error) => setError(err.message));
-  }, []);
-
-  useEffect(refresh, [refresh]);
+  const { value: status, setValue: setStatus, error, refresh } = useServerValue<SpotifyStatus>("/api/spotify/status");
 
   const saveApp = useCallback(async (clientId: string, clientSecret: string) => {
     setStatus(await api<SpotifyStatus>("/api/spotify/app", { method: "PUT", json: { client_id: clientId, client_secret: clientSecret } }));
-  }, []);
+  }, [setStatus]);
 
   const removeApp = useCallback(async () => {
     setStatus(await api<SpotifyStatus>("/api/spotify/app", { method: "DELETE" }));
-  }, []);
+  }, [setStatus]);
 
   return { status, error, refresh, saveApp, removeApp };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../../../lib/api";
+import { retryable, retryLoad } from "../../../lib/retry";
 import type { PairStart } from "../types";
 
 const POLL_MS = 2000;
@@ -19,22 +20,27 @@ export function usePairing(onSignedIn: () => void) {
     let pollTimer: number | undefined;
     let renewTimer: number | undefined;
 
+    let stopStart = () => {};
+
+    // Retried like the other first loads (lib/retry): a car opening on this screen may
+    // not have its connection yet, and the QR should appear as soon as it does.
     const start = () => {
       window.clearTimeout(pollTimer);
       window.clearTimeout(renewTimer);
-      api<PairStart>("/api/auth/pair/start", { method: "POST" })
-        .then((p) => {
-          if (cancelled) return;
+      stopStart();
+      stopStart = retryLoad<PairStart>("/api/auth/pair/start", { method: "POST" }, {
+        onValue: (p) => {
           setPairing(p);
           setError(null);
           renewTimer = window.setTimeout(start, Math.max(30, p.expires_in - 30) * 1000);
           poll(p.poll_secret);
-        })
-        .catch((err: Error) => {
-          if (cancelled) return;
+        },
+        onError: (err) => {
           setError(err.message);
-          renewTimer = window.setTimeout(start, 10_000);
-        });
+          // An answer that isn't retried (a 4xx): start over in a while anyway.
+          if (!retryable(err)) renewTimer = window.setTimeout(start, 10_000);
+        },
+      });
     };
 
     const poll = (secret: string) => {
@@ -53,6 +59,7 @@ export function usePairing(onSignedIn: () => void) {
     start();
     return () => {
       cancelled = true;
+      stopStart();
       window.clearTimeout(pollTimer);
       window.clearTimeout(renewTimer);
     };

@@ -1,25 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
 import { api } from "../../../lib/api";
-import { clearCache, readCache, writeCache } from "../../../lib/cache";
+import { clearCache } from "../../../lib/cache";
+import { useServerValue } from "../../../lib/useServerValue";
 import type { EmailStart, Me } from "../types";
 
 export function useMe() {
-  // Last known answer first (drawn at once), then the server's (see lib/cache).
-  const [me, setMe] = useState<Me | null>(() => readCache<Me>("me"));
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(() => {
-    api<Me>("/api/auth/me")
-      .then((body) => {
-        setMe(body);
-        setError(null);
-        writeCache("me", body);
-      })
-      .catch((err: Error) => setError(err.message));
-  }, []);
-
-  useEffect(refresh, [refresh]);
-
+  // Last known answer first (drawn at once), then the server's, retried until it answers.
+  const { value: me, error, refresh } = useServerValue<Me>("/api/auth/me", "me");
   return { me, error, refresh };
 }
 

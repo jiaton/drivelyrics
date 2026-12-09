@@ -52,8 +52,8 @@ class NowPlayingSources:
         source = self.info(db, user_id).effective
         if source == "feed":
             feed, queue = self._feeds.subscribe_screen(user_id)
-            return source, queue, lambda: feed.screens.unsubscribe(queue)
+            return source, queue, lambda: self._feeds.unsubscribe_screen(feed, queue)
         if source == "spotify":
             poller, queue = self._pollers.subscribe(user_id)
-            return source, queue, lambda: poller.broadcaster.unsubscribe(queue)
+            return source, queue, lambda: self._pollers.unsubscribe(poller, queue)
         return None

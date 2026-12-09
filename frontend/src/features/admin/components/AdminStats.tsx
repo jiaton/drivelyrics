@@ -1,11 +1,9 @@
 import type { ReactNode } from "react";
-import { Button } from "../../../components/ui/Button";
-import { Page } from "../../../components/ui/Page";
+import { Button, Group, Paper, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { IconRefresh } from "@tabler/icons-react";
+import { PageShell } from "../../../components/shared/PageShell";
 import { useStats } from "../api/useStats";
 import type { TrackRow } from "../types";
-
-const cell: React.CSSProperties = { padding: "0.4rem 0.75rem 0.4rem 0", textAlign: "left", verticalAlign: "top", whiteSpace: "nowrap" };
-const dim: React.CSSProperties = { color: "var(--color-fg-dim)" };
 
 function ago(ts: number | null) {
   if (!ts) return "—";
@@ -18,35 +16,51 @@ function ago(ts: number | null) {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-      <h2 style={{ margin: 0, fontSize: "1.1rem" }}>{title}</h2>
-      <div style={{ overflowX: "auto" }}>{children}</div>
-    </section>
+    <Stack gap="xs">
+      <Title order={4}>{title}</Title>
+      {children}
+    </Stack>
   );
 }
 
-function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
+function StatsTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
-    <table style={{ borderCollapse: "collapse", fontSize: "0.9rem" }}>
-      <thead>
-        <tr>{head.map((h) => <th key={h} style={{ ...cell, ...dim, fontWeight: 400 }}>{h}</th>)}</tr>
-      </thead>
-      <tbody>
-        {rows.map((r, i) => (
-          <tr key={i} style={{ borderTop: "1px solid rgba(255,255,255,0.08)" }}>
-            {r.map((c, j) => <td key={j} style={cell}>{c}</td>)}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <Table.ScrollContainer minWidth={0}>
+      <Table fz="sm" verticalSpacing="2xs" horizontalSpacing="sm" withRowBorders>
+        <Table.Thead>
+          <Table.Tr>
+            {head.map((h) => (
+              <Table.Th key={h} c="dimmed" fw={400}>
+                {h}
+              </Table.Th>
+            ))}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((r, i) => (
+            <Table.Tr key={i}>
+              {r.map((c, j) => (
+                <Table.Td key={j}>{c}</Table.Td>
+              ))}
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
   );
 }
+
+const Dim = ({ children }: { children: ReactNode }) => (
+  <Text span c="dimmed" inherit>
+    {children}
+  </Text>
+);
 
 function trackRows(rows: TrackRow[], withBy: boolean) {
-  return rows.map((r) => [r.title, <span style={dim}>{r.artist}</span>, r.detail, ...(withBy ? [r.by ?? "—"] : []), <span style={dim}>{ago(r.at)}</span>]);
+  return rows.map((r) => [r.title, <Dim>{r.artist}</Dim>, r.detail, ...(withBy ? [r.by ?? "—"] : []), <Dim>{ago(r.at)}</Dim>]);
 }
 
-/** Owner-only numbers: who uses it, what the lyrics lookups cost and miss. */
+/** Owner-only numbers: who uses it, what the lyrics lookups cost and miss. (English only, like the rest of /admin.) */
 export function AdminStats() {
   const { stats, error, refresh } = useStats();
   const c = stats?.counters ?? {};
@@ -54,34 +68,45 @@ export function AdminStats() {
   const shown = Object.entries(c).filter(([k]) => k.startsWith("shown:"));
   const errors = Object.entries(c).filter(([k]) => k.startsWith("error:"));
 
+  const header = (
+    <Group justify="space-between">
+      <Title order={2}>Stats</Title>
+      <Group gap="xs">
+        <Button variant="default" leftSection={<IconRefresh size={18} />} onClick={refresh}>
+          Refresh
+        </Button>
+        <Button variant="subtle" color="gray" onClick={() => window.location.assign("/")}>
+          Back to lyrics
+        </Button>
+      </Group>
+    </Group>
+  );
+
   return (
-    <Page width={980}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem" }}>
-        <h1 style={{ margin: 0 }}>Stats</h1>
-        <div style={{ display: "flex", gap: "0.5rem" }}>
-          <Button variant="secondary" onClick={refresh}>Refresh</Button>
-          <Button variant="ghost" onClick={() => window.location.assign("/")}>Back to lyrics</Button>
-        </div>
-      </div>
-      {error ? <p style={{ color: "var(--color-error)" }}>{error}</p> : null}
+    <PageShell size="md" back={header}>
+      {error ? <Text c="red">{error}</Text> : null}
       {!stats ? null : (
         <>
-          <div style={{ display: "flex", gap: "2.5rem", flexWrap: "wrap" }}>
+          <SimpleGrid cols={{ base: 2, sm: 4 }}>
             {[
               ["Users", stats.users.length],
               ["Online now", `${stats.pollers_running} (${stats.screens_open} screens)`],
               ["Database", `${(stats.db_bytes / 1024 / 1024).toFixed(2)} MB`],
               ["Cache hit rate", served ? `${Math.round(((c.cached ?? 0) / served) * 100)}% of ${served}` : "—"],
             ].map(([label, value]) => (
-              <div key={label as string}>
-                <div style={{ ...dim, fontSize: "0.85rem" }}>{label}</div>
-                <div style={{ fontSize: "1.6rem" }}>{value}</div>
-              </div>
+              <Paper key={String(label)} withBorder radius="md" p="md">
+                <Text size="sm" c="dimmed">
+                  {label}
+                </Text>
+                <Text fz="xl" fw={600}>
+                  {value}
+                </Text>
+              </Paper>
             ))}
-          </div>
+          </SimpleGrid>
 
           <Section title="Users">
-            <Table
+            <StatsTable
               head={["Email", "Role", "Joined", "Last seen", "Sessions", "Spotify", "Lyrics source", "Translation", "Screens open"]}
               rows={stats.users.map((u) => [
                 u.email,
@@ -98,39 +123,43 @@ export function AdminStats() {
           </Section>
 
           <Section title={`Lyrics since restart (${ago(stats.counters_since)})`}>
-            <Table
+            <StatsTable
               head={["Lookups from cache", "Lookups that searched", "Shown by source", "Provider errors", "Picks"]}
-              rows={[[
-                c.cached ?? 0,
-                c.searched ?? 0,
-                shown.map(([k, v]) => `${k.slice(6)} ${v}`).join(" · ") || "—",
-                errors.map(([k, v]) => `${k.slice(6)} ${v}`).join(" · ") || "none",
-                c.picks ?? 0,
-              ]]}
+              rows={[
+                [
+                  c.cached ?? 0,
+                  c.searched ?? 0,
+                  shown.map(([k, v]) => `${k.slice(6)} ${v}`).join(" · ") || "—",
+                  errors.map(([k, v]) => `${k.slice(6)} ${v}`).join(" · ") || "none",
+                  c.picks ?? 0,
+                ],
+              ]}
             />
           </Section>
 
           <Section title="Matches by source (all time)">
-            <Table
+            <StatsTable
               head={["Source", "Matched", "Not found", "Corrected by hand", "Marked wrong"]}
               rows={stats.sources.map((s) => [s.source, s.tracks_matched, s.tracks_not_found, s.corrections, s.marked_wrong])}
             />
-            <div style={{ ...dim, fontSize: "0.85rem" }}>Personal source choices (only affect their owner): {stats.personal_source_pins}</div>
+            <Text size="sm" c="dimmed">
+              Personal source choices (only affect their owner): {stats.personal_source_pins}
+            </Text>
           </Section>
 
           <Section title="No lyrics found (newest first)">
-            {stats.not_found.length ? <Table head={["Title", "Artist", "Sources looked in", "When"]} rows={trackRows(stats.not_found, false)} /> : <span style={dim}>None.</span>}
+            {stats.not_found.length ? <StatsTable head={["Title", "Artist", "Sources looked in", "When"]} rows={trackRows(stats.not_found, false)} /> : <Dim>None.</Dim>}
           </Section>
 
           <Section title="Hand-picked corrections (newest first)">
-            {stats.recent_picks.length ? <Table head={["Title", "Artist", "Pick", "By", "When"]} rows={trackRows(stats.recent_picks, true)} /> : <span style={dim}>None.</span>}
+            {stats.recent_picks.length ? <StatsTable head={["Title", "Artist", "Pick", "By", "When"]} rows={trackRows(stats.recent_picks, true)} /> : <Dim>None.</Dim>}
           </Section>
 
           <Section title="Tables">
-            <Table head={["Table", "Rows"]} rows={stats.tables.map((t) => [t.name, t.rows])} />
+            <StatsTable head={["Table", "Rows"]} rows={stats.tables.map((t) => [t.name, t.rows])} />
           </Section>
         </>
       )}
-    </Page>
+    </PageShell>
   );
 }

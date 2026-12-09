@@ -39,3 +39,6 @@ class NowPlayingResponse(BaseModel):
     fetched_at: float
     source: Literal["spotify", "feed"] = "spotify"
     notice: Literal["hourly", "monthly", "receiver_hourly", "receiver_monthly"] | None = None
+    # Feed only (see core/nowplaying.py): in ms from this snapshot, and why.
+    next_fetch_in_ms: int | None = None
+    next_fetch_reason: Literal["opened", "track_ending", "skip_check", "paused_check", "refresh", "retry", "hourly", "monthly", "paused"] | None = None

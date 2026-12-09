@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { Button } from "../../../components/ui/Button";
-import { TextField } from "../../../components/ui/TextField";
+import { Anchor, Button, Container, Group, PasswordInput, Stack, Text, Title } from "@mantine/core";
 import { fill } from "../../../i18n/rich";
 import { useI18n } from "../../../i18n";
 import { listenApi, type KeyStatus } from "../api/listenApi";
@@ -24,27 +23,33 @@ export function ListenKeySetup({ status, problem, onSaved }: { status: KeyStatus
   };
 
   return (
-    <div style={{ maxWidth: 560, margin: "0 auto", padding: "1.5rem", display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-      <h2 style={{ margin: 0 }}>{tl.keyTitle}</h2>
-      <p style={{ margin: 0, color: "var(--color-fg-dim)", lineHeight: 1.55 }}>{tl.keyIntro}</p>
-      <a href="https://dashboard.audd.io/" target="_blank" rel="noreferrer" style={{ color: "var(--color-accent)" }}>
-        {tl.keyLink}
-      </a>
-      {problem ? <p style={{ margin: 0, color: "var(--color-error)" }}>{problem}</p> : null}
-      {status.configured ? <p style={{ margin: 0 }}>{fill(tl.keySaved, { hint: status.hint })}</p> : null}
-      <TextField label={tl.keyLabel} type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
-      <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-        <Button onClick={save} disabled={token.trim().length < 16}>
-          {tl.keySave}
-        </Button>
-        {status.configured ? (
-          <Button variant="ghost" onClick={() => listenApi.removeKey().then(() => onSaved({ configured: false, hint: "" }))}>
-            {tl.keyRemove}
+    <Container size="xs" py="lg">
+      <Stack>
+        <Title order={3}>{tl.keyTitle}</Title>
+        <Text c="dimmed">{tl.keyIntro}</Text>
+        <Group>
+          <Anchor href="https://dashboard.audd.io/" target="_blank" rel="noreferrer">
+            {tl.keyLink}
+          </Anchor>
+        </Group>
+        {problem ? <Text c="red">{problem}</Text> : null}
+        {status.configured ? <Text>{fill(tl.keySaved, { hint: status.hint })}</Text> : null}
+        <PasswordInput label={tl.keyLabel} autoComplete="off" value={token} onChange={(e) => setToken(e.currentTarget.value)} />
+        <Group>
+          <Button onClick={save} disabled={token.trim().length < 16}>
+            {tl.keySave}
           </Button>
-        ) : null}
-      </div>
-      {error ? <p style={{ margin: 0, color: "var(--color-error)" }}>{error}</p> : null}
-      <p style={{ margin: 0, color: "var(--color-fg-dim)", fontSize: "0.85rem", lineHeight: 1.5 }}>{tl.privacy}</p>
-    </div>
+          {status.configured ? (
+            <Button variant="subtle" color="gray" onClick={() => listenApi.removeKey().then(() => onSaved({ configured: false, hint: "" }))}>
+              {tl.keyRemove}
+            </Button>
+          ) : null}
+        </Group>
+        {error ? <Text c="red">{error}</Text> : null}
+        <Text size="sm" c="dimmed">
+          {tl.privacy}
+        </Text>
+      </Stack>
+    </Container>
   );
 }

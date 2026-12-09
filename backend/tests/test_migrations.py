@@ -2,6 +2,9 @@ import sqlite3
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlmodel import Session, select
+
+from app.auth.models import User
 
 from app.core import migrations
 from app.core.crypto import decrypt
@@ -164,3 +167,56 @@ PRAGMA user_version = 5;
         assert tuple(c.execute(text("SELECT now_playing_source, sync_offset_ms FROM userpreferences")).one()) == ("spotify", 0)
         tables = {r[0] for r in c.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
         assert {"feedtoken", "feedsettings", "feedusage"} <= tables
+
+
+def test_v8_marks_untimed_lyrics_and_drops_empty_lrclib_rows(tmp_path):
+    path = tmp_path / "v7.db"
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+CREATE TABLE lyricstext (source VARCHAR NOT NULL, song_id VARCHAR NOT NULL, lrc_text VARCHAR NOT NULL, tlyric_text VARCHAR NOT NULL, romanized BOOLEAN, fetched_at FLOAT NOT NULL, PRIMARY KEY (source, song_id));
+INSERT INTO lyricstext VALUES ('netease', 'timed', '[00:01.00]one
+[00:05.00]two', '', 0, 0);
+INSERT INTO lyricstext VALUES ('netease', 'plain', '作词 : Someone
+one
+two', '', 0, 0);
+INSERT INTO lyricstext VALUES ('netease', 'zeros', '[00:00.00]one
+[00:00.00]two', '', 0, 0);
+INSERT INTO lyricstext VALUES ('netease', 'none', '', '', 0, 0);
+INSERT INTO lyricstext VALUES ('lrclib', 'none', '', '', 0, 0);
+PRAGMA user_version = 7;
+""")
+    conn.close()
+    engine = create_engine(f"sqlite:///{path}")
+    migrations.migrate(engine)
+    with engine.connect() as c:
+        rows = dict(c.execute(text("SELECT source || ':' || song_id, synced FROM lyricstext")).all())
+    # Timed stays synced; untimed text and all-at-zero LRC become plain; NetEase's empty
+    # row is a real "no lyrics", LRCLIB's is re-read (it may have plain lyrics).
+    assert rows == {"netease:timed": 1, "netease:plain": 0, "netease:zeros": 0, "netease:none": 1}
+
+
+def test_v9_creates_rooms_and_dispatch_without_resetting_feed_usage(tmp_path):
+    from app.feed.models import FeedSettings, FeedUsage
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'v8.db'}")
+    with engine.begin() as conn:
+        User.__table__.create(conn)
+        FeedSettings.__table__.create(conn)
+        FeedUsage.__table__.create(conn)
+        conn.exec_driver_sql("PRAGMA user_version = 8")
+    with Session(engine) as db:
+        db.add(User(id=1, email="room-owner@example.com", created_at=0))
+        db.add(FeedSettings(user_id=1, hourly_cap=7))
+        db.add(FeedUsage(user_id=1, month="2026-11", fetches=42))
+        db.commit()
+
+    migrations.migrate(engine)
+    migrations.migrate(engine)
+    with Session(engine) as db:
+        from app.feed.models import FeedDispatch
+        from app.rooms.models import Room
+
+        assert db.get(FeedSettings, 1).hourly_cap == 7
+        assert db.get(FeedUsage, (1, "2026-11")).fetches == 42
+        assert db.get(FeedDispatch, 1) is None
+        assert db.exec(select(Room)).all() == []

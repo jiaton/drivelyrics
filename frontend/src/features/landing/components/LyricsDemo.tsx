@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { Box, Group, Paper, Text } from "@mantine/core";
 import { useI18n } from "../../../i18n";
+import "./LyricsDemo.css";
 
 const STEP_MS = 2400;
-const LINE_PX = 80; // keep in sync with .demo-line height in landing.css
+const LINE_PX = 80; // keep in sync with .demo-line height in LyricsDemo.css
 
 /**
  * A miniature of the real lyrics screen: invented English lyrics (no real song's text
@@ -23,20 +25,22 @@ export function LyricsDemo() {
   }, [lines.length]);
 
   return (
-    <div className="demo" aria-hidden>
-      <div className="demo-bar">
-        <span className="demo-dot" />
-        <span className="demo-track">Night Drive — The Passengers</span>
-      </div>
+    <Paper withBorder radius="lg" shadow="xl" aria-hidden>
+      <Group gap="xs" px="md" py="sm">
+        <Box w={8} h={8} bg="green" bdrs="xl" />
+        <Text size="sm" c="dimmed">
+          Night Drive — The Passengers
+        </Text>
+      </Group>
       <div className="demo-viewport">
-        <div className="demo-track-lines" style={{ transform: `translateY(${-active * LINE_PX}px)` }}>
+        <div className="demo-lines" style={{ transform: `translateY(${-active * LINE_PX}px)` }}>
           {lines.map((line, i) => (
-            <div key={i} className={`demo-line${i === active ? " active" : ""}`}>
-              <div className="demo-original">{line}</div>
+            <div key={i} className={i === active ? "demo-line active" : "demo-line"}>
+              {line}
             </div>
           ))}
         </div>
       </div>
-    </div>
+    </Paper>
   );
 }

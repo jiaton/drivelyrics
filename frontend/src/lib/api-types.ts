@@ -930,6 +930,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Room */
+        post: operations["create_room_api_rooms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current Room */
+        get: operations["current_room_api_rooms_current_get"];
+        put?: never;
+        post?: never;
+        /** End Room */
+        delete: operations["end_room_api_rooms_current_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/current/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lease Room */
+        post: operations["lease_room_api_rooms_current_lease_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/current/presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Present Room */
+        patch: operations["present_room_api_rooms_current_presentation_patch"];
+        trace?: never;
+    };
+    "/api/rooms/current/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Room */
+        post: operations["rotate_room_api_rooms_current_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/current/qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Room Qr */
+        post: operations["room_qr_api_rooms_current_qr_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join Room */
+        post: operations["join_room_api_rooms_join_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/time": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Room Time */
+        get: operations["room_time_api_rooms_time_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/lyrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Room Lyrics */
+        get: operations["room_lyrics_api_rooms_lyrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rooms/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Room Stream */
+        get: operations["room_stream_api_rooms_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -978,6 +1149,8 @@ export interface components {
             score: number;
             /** Selected */
             selected: boolean;
+            /** Synced */
+            synced: boolean;
         };
         /** CandidatesResponse */
         CandidatesResponse: {
@@ -1016,6 +1189,11 @@ export interface components {
         };
         /** DeliveryResult */
         DeliveryResult: {
+            /**
+             * Uncertain
+             * @default false
+             */
+            uncertain: boolean;
             /** Ok */
             ok: boolean;
             /** Detail */
@@ -1340,6 +1518,8 @@ export interface components {
             cantonese: boolean;
             /** Romanization Lines */
             romanization_lines: components["schemas"]["LyricLineSchema"][];
+            /** Synced */
+            synced: boolean;
         };
         /**
          * MeResponse
@@ -1510,6 +1690,191 @@ export interface components {
              */
             confirm_over_budget: boolean;
         };
+        /** RoomAnchor */
+        RoomAnchor: {
+            /** Position Ms */
+            position_ms: number;
+            /** At Ms */
+            at_ms: number;
+            /** Playing */
+            playing: boolean;
+            /** Valid Until Ms */
+            valid_until_ms: number;
+        };
+        /** RoomCode */
+        RoomCode: {
+            /** Code */
+            code: string;
+        };
+        /** RoomFence */
+        RoomFence: {
+            /** Tab Id */
+            tab_id: string;
+            /** Generation */
+            generation: number;
+            /** Sequence */
+            sequence: number;
+        };
+        /** RoomHostStatus */
+        RoomHostStatus: {
+            /** Id */
+            id: string;
+            /** Alias */
+            alias: string | null;
+            /** Expires At Ms */
+            expires_at_ms: number;
+            /** Viewer Count */
+            viewer_count: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "waiting" | "search" | "listen" | "live";
+            /** Epoch */
+            epoch: number;
+            /** Code Version */
+            code_version: number;
+            lease: components["schemas"]["RoomLease"] | null;
+            /** Can Resume */
+            can_resume: boolean;
+            /** Needs Listen Anchor */
+            needs_listen_anchor: boolean;
+        };
+        /** RoomInvite */
+        RoomInvite: {
+            room: components["schemas"]["RoomHostStatus"];
+            /** Code */
+            code: string;
+        };
+        /** RoomJoin */
+        RoomJoin: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "ended";
+            /** Grant */
+            grant: string | null;
+            /** Expires At Ms */
+            expires_at_ms: number | null;
+        };
+        /** RoomJoinRequest */
+        RoomJoinRequest: {
+            /** Code */
+            code?: string | null;
+        };
+        /** RoomLease */
+        RoomLease: {
+            /** Generation */
+            generation: number;
+            /** Sequence */
+            sequence: number;
+            /** Expires At Ms */
+            expires_at_ms: number;
+        };
+        /** RoomLeaseRequest */
+        RoomLeaseRequest: {
+            /** Tab Id */
+            tab_id: string;
+            /** Generation */
+            generation?: number | null;
+        };
+        /** RoomListen */
+        RoomListen: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            mode: "listen";
+            track: components["schemas"]["RoomTrack"];
+            anchor: components["schemas"]["RoomAnchor"];
+            lyrics: components["schemas"]["RoomLyricsIdentity"] | null;
+        };
+        /** RoomLive */
+        RoomLive: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            mode: "live";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "spotify" | "feed";
+            lyrics?: components["schemas"]["RoomLiveLyrics"] | null;
+        };
+        /** RoomLiveLyrics */
+        RoomLiveLyrics: {
+            /** Track Id */
+            track_id: string;
+            identity: components["schemas"]["RoomLyricsIdentity"] | null;
+        };
+        /** RoomLyricsIdentity */
+        RoomLyricsIdentity: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "netease" | "lrclib";
+            /** Song Id */
+            song_id: string;
+        };
+        /** RoomPresentationUpdate */
+        RoomPresentationUpdate: {
+            /** Tab Id */
+            tab_id: string;
+            /** Generation */
+            generation: number;
+            /** Sequence */
+            sequence: number;
+            /** Presentation */
+            presentation: components["schemas"]["RoomWaiting"] | components["schemas"]["RoomLive"] | components["schemas"]["RoomSearch"] | components["schemas"]["RoomListen"];
+        };
+        /** RoomSearch */
+        RoomSearch: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            mode: "search";
+            track: components["schemas"]["RoomTrack"];
+            anchor: components["schemas"]["RoomAnchor"];
+            lyrics: components["schemas"]["RoomLyricsIdentity"] | null;
+        };
+        /** RoomStart */
+        RoomStart: {
+            /** Tab Id */
+            tab_id: string;
+            /** Alias */
+            alias?: string | null;
+            /** Presentation */
+            presentation: components["schemas"]["RoomWaiting"] | components["schemas"]["RoomLive"] | components["schemas"]["RoomSearch"] | components["schemas"]["RoomListen"];
+        };
+        /** RoomTime */
+        RoomTime: {
+            /** Now Ms */
+            now_ms: number;
+        };
+        /** RoomTrack */
+        RoomTrack: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Duration Ms */
+            duration_ms: number | null;
+        };
+        /** RoomWaiting */
+        RoomWaiting: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            mode: "waiting";
+        };
         /** SearchHit */
         SearchHit: {
             /** Source */
@@ -1524,6 +1889,8 @@ export interface components {
             album: string | null;
             /** Duration Ms */
             duration_ms: number | null;
+            /** Synced */
+            synced: boolean;
         };
         /** SearchResponse */
         SearchResponse: {
@@ -1745,6 +2112,16 @@ export interface components {
              * @default null
              */
             notice: ("hourly" | "monthly" | "receiver_hourly" | "receiver_monthly") | null;
+            /**
+             * Next Fetch In Ms
+             * @default null
+             */
+            next_fetch_in_ms: number | null;
+            /**
+             * Next Fetch Reason
+             * @default null
+             */
+            next_fetch_reason: ("opened" | "track_ending" | "skip_check" | "paused_check" | "refresh" | "retry" | "hourly" | "monthly" | "paused") | null;
         };
         /**
          * FetchEvent
@@ -1803,6 +2180,33 @@ export interface components {
          * @description One event, on the event stream (GET /api/feed/v1/events) or as a webhook body.
          */
         FeedEvent: components["schemas"]["FetchEvent"] | components["schemas"]["StopEvent"] | components["schemas"]["PingEvent"];
+        /** RoomSnapshot */
+        RoomSnapshot: {
+            /** Revision */
+            revision: number;
+            /** Epoch */
+            epoch: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "waiting" | "search" | "listen" | "live";
+            anchor: components["schemas"]["RoomAnchor"] | null;
+            track: components["schemas"]["RoomTrack"] | null;
+            /** Lyrics Revision */
+            lyrics_revision: number | null;
+            /** Viewer Count */
+            viewer_count: number;
+            /**
+             * Availability
+             * @enum {string}
+             */
+            availability: "ready" | "waiting" | "stale" | "ended";
+            /** Alias */
+            alias: string | null;
+            /** Host Offset Ms */
+            host_offset_ms: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -3483,6 +3887,337 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_room_api_rooms_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomInvite"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    current_room_api_rooms_current_get: {
+        parameters: {
+            query: {
+                tab_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomHostStatus"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_room_api_rooms_current_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomFence"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lease_room_api_rooms_current_lease_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomLeaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomHostStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    present_room_api_rooms_current_presentation_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomPresentationUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomHostStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_room_api_rooms_current_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomFence"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomInvite"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    room_qr_api_rooms_current_qr_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomCode"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/svg+xml": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    join_room_api_rooms_join_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomJoinRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomJoin"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    room_time_api_rooms_time_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomTime"];
+                };
+            };
+        };
+    };
+    room_lyrics_api_rooms_lyrics_get: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    room_stream_api_rooms_stream_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
                 };
             };
         };

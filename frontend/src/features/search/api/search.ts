@@ -20,22 +20,26 @@ function remember<T>(cache: Map<string, Promise<T>>, key: string, load: () => Pr
   return promise;
 }
 
-export function searchSongs(query: string): Promise<SearchHit[]> {
-  const get = () => api<{ results: SearchHit[] }>(`/api/lyrics/search?${new URLSearchParams({ q: query })}`);
-  return remember(searches, query, async () => {
-    try {
-      return (await get()).results;
-    } catch (err) {
-      // Two searches within a second: wait out the limit once instead of failing.
-      if (!(err instanceof ApiError && err.status === 429)) throw err;
-      await new Promise((resolve) => setTimeout(resolve, 1100));
-      return (await get()).results;
-    }
-  });
+/** One retry a second later on a 429: the server allows one search and two song fetches a second. */
+async function once429<T>(get: () => Promise<T>): Promise<T> {
+  try {
+    return await get();
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 429)) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    return get();
+  }
 }
 
+export function searchSongs(query: string): Promise<SearchHit[]> {
+  return remember(searches, query, async () =>
+    (await once429(() => api<{ results: SearchHit[] }>(`/api/lyrics/search?${new URLSearchParams({ q: query })}`))).results,
+  );
+}
+
+/** One result's lyrics. Shared by the results' preview and the opened song, so opening a previewed song asks nothing. */
 export function fetchSong(source: string, songId: string): Promise<LyricsData> {
   return remember(songs, `${source}:${songId}`, async () =>
-    toLyricsData(await api<LyricsPayload>(`/api/lyrics/song?${new URLSearchParams({ source, song_id: songId })}`)),
+    toLyricsData(await once429(() => api<LyricsPayload>(`/api/lyrics/song?${new URLSearchParams({ source, song_id: songId })}`))),
   );
 }

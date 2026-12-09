@@ -25,3 +25,484 @@
   flex-direction: column;
   height: 100%;
 }
+
+/* ---- The feed's refresh button and its pill (RefreshIsland.tsx) ----------------------
+   The pill grows out of the button like the iPhone's Dynamic Island. Compositor-only, for
+   the car's weak GPU: three layers animate transform/opacity and nothing else — the right
+   cap (a circle behind the button), the middle (a rectangle scaled on X from the right)
+   and the left cap (a circle moved on X). Same duration and easing, so the caps always
+   sit on the rectangle's ends, even through the overshoot. No width/max-width (layout
+   per frame), no clip-path, no backdrop-filter. --w is set from the message's measured
+   width once per message (tabular figures keep it steady while counting). */
+.refresh-slot {
+  --island-h: 36px;
+  --island-bg: #1b1f26;
+  --island-ease: cubic-bezier(0.32, 1.25, 0.5, 1);
+  --island-warn: #f5a524;
+  position: relative;
+  flex-shrink: 0;
+  width: 28px; /* = the plain header buttons: 20px icon + 4px padding */
+  height: 28px;
+}
+
+.refresh-button {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--color-fg-dim);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.refresh-slot.lit .refresh-button {
+  color: var(--color-fg);
+}
+
+.refresh-slot.spin .refresh-button svg {
+  animation: refresh-spin 900ms linear infinite;
+}
+
+@keyframes refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.island {
+  position: absolute;
+  right: -4px;
+  top: 50%;
+  z-index: 1;
+  width: var(--w, 200px);
+  height: var(--island-h);
+  margin-top: calc(var(--island-h) / -2);
+  pointer-events: none;
+}
+
+.island.open {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.island-cap,
+.island-mid {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  background: var(--island-bg);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition:
+    transform 420ms var(--island-ease),
+    opacity 200ms ease-out;
+}
+
+.island-cap {
+  width: var(--island-h);
+  border-radius: 50%;
+}
+
+.island-mid {
+  right: calc(var(--island-h) / 2);
+  width: calc(var(--w, 200px) - var(--island-h));
+  transform: scaleX(0);
+  transform-origin: right center;
+}
+
+.island-text {
+  position: absolute;
+  top: 0;
+  right: calc(var(--island-h) + 2px);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding-left: 14px;
+  white-space: nowrap;
+  font-size: 0.9rem;
+  color: #b9bec8;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transform: translateX(10px);
+  will-change: transform, opacity;
+  transition:
+    opacity 160ms ease-out,
+    transform 160ms ease-out;
+}
+
+.island-num {
+  color: #fff;
+  font-weight: 600;
+}
+
+.island-why {
+  color: var(--island-warn);
+  font-weight: 600;
+}
+
+.island.open .island-cap,
+.island.open .island-mid {
+  opacity: 1;
+}
+
+.island.open .island-mid {
+  transform: scaleX(1);
+}
+
+.island.open .island-cap-l {
+  transform: translateX(calc(var(--island-h) - var(--w, 200px)));
+}
+
+.island.open .island-text {
+  opacity: 1;
+  transform: none;
+  transition-delay: 170ms;
+}
+
+/* Collapsing: the text leaves first, then the shape, then the caps fade. */
+.island.closing .island-cap,
+.island.closing .island-mid {
+  transition-delay: 120ms, 300ms;
+}
+
+/* Phones: the pill grows to the right of the button instead, over the header's buttons for
+   its few seconds — to the left it covered the source glyph (the connection state) and, in
+   Chinese, ran past the screen's edge. Same three layers, mirrored. */
+@media (max-width: 600px) {
+  .island {
+    right: auto;
+    left: -4px;
+  }
+
+  .island-cap,
+  .island-mid {
+    right: auto;
+    left: 0;
+  }
+
+  .island-mid {
+    left: calc(var(--island-h) / 2);
+    transform-origin: left center;
+  }
+
+  .island.open .island-cap-l {
+    transform: translateX(calc(var(--w, 200px) - var(--island-h)));
+  }
+
+  .island-text {
+    right: auto;
+    left: calc(var(--island-h) + 2px);
+    padding-left: 0;
+    padding-right: 14px;
+    transform: translateX(-10px);
+  }
+}
+
+/* A reason holds (paused, a limit, no answer): an amber dot on the collapsed button.
+   Its own hit area, above the button's top-left corner; tapping it re-opens the pill. */
+.refresh-dot {
+  position: absolute;
+  z-index: 3;
+  top: -8px;
+  left: -10px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.refresh-dot::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--island-warn);
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+
+/* ---- The header (NowPlayingScreen.tsx) -------------------------------------------------
+   Car widths: source glyph, cover, "title — artist" on one line. Phones (≤600 px): title
+   over artist, the stream's state in words ("Connecting…", red "Reconnecting…"), no cover.
+   Switched here, not in JS. */
+.np-header {
+  position: relative; /* the timing capsule hangs under it */
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 1.5rem;
+  color: var(--color-fg-dim);
+}
+
+.np-art {
+  flex-shrink: 0;
+  border-radius: 4px;
+}
+
+.np-now {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.9rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-now-state {
+  display: none; /* car widths: the glyph says it */
+}
+
+/* The source glyph (SourceGlyph.tsx): the stream's state is its colour; connecting fades
+   its waves in and out (opacity only), lost strikes it through. */
+.src-glyph {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+  color: var(--color-fg-dim);
+}
+
+.src-glyph.live {
+  color: var(--color-accent);
+}
+
+.src-glyph.lost {
+  color: var(--color-error);
+}
+
+.src-glyph.lost .src-body {
+  opacity: 0.55;
+}
+
+.src-glyph.connecting .src-wave {
+  animation: src-wave 1.6s ease-in-out infinite;
+}
+
+.src-glyph.connecting .src-wave-2 {
+  animation-delay: 0.25s;
+}
+
+@keyframes src-wave {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 600px) {
+  .np-header {
+    gap: 0.4rem; /* seven controls on 390 px: what's left goes to the title */
+    padding: 1rem;
+  }
+
+  .np-art {
+    display: none; /* six controls already share 390 px */
+  }
+
+  /* Two lines, 36 px tall, but -4 px above and below: the header stays as tall as its
+     28 px buttons make it, so the lyrics area doesn't move. */
+  .np-now {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    height: 36px;
+    margin: -4px 0 -4px 0.2rem;
+    line-height: 1.2;
+  }
+
+  .np-now-title,
+  .np-now-artist,
+  .np-now > .np-now-state {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .np-now-title {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--color-fg);
+  }
+
+  .np-now-artist,
+  .np-now > .np-now-state {
+    font-size: 0.8rem;
+  }
+
+  .np-now-sep {
+    display: none;
+  }
+
+  .np-now-state {
+    display: inline;
+  }
+
+  .np-now.lost .np-now-title {
+    color: var(--color-fg-dim);
+  }
+
+  .np-now.lost .np-now-state {
+    color: var(--color-error);
+  }
+
+  .timing-value {
+    display: none;
+  }
+}
+
+/* ---- Lyrics timing (SyncOffsetControl.tsx) ---------------------------------------------
+   The stopwatch, lit with the offset beside it while one is set; its capsule hangs centred
+   under the header, over the lyrics' top fade (the viewport's mask), never over the
+   current line. Shown/hidden with opacity + transform only. */
+.timing-button {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: none;
+  border: none;
+  color: var(--color-fg-dim);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.timing-button.set,
+.timing-button.open {
+  color: var(--color-fg);
+}
+
+.timing-value {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.timing-capsule {
+  position: absolute;
+  top: calc(100% - 8px);
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 6px;
+  border-radius: 30px;
+  background: #1b1f26; /* = the refresh pill */
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -14px) scale(0.96);
+  will-change: transform, opacity;
+  transition:
+    opacity 180ms ease-out,
+    transform 320ms cubic-bezier(0.32, 1.25, 0.5, 1);
+}
+
+.timing-capsule.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0) scale(1);
+}
+
+.timing-step {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #262b34;
+  color: var(--color-fg);
+  cursor: pointer;
+  transition: transform var(--transition-fast);
+}
+
+.timing-step:active {
+  transform: scale(0.92);
+}
+
+.timing-capsule button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.timing-readout {
+  display: flex;
+  flex-direction: column;
+  min-width: 6.2em;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.timing-num {
+  font-size: 1.15rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+
+.timing-cap {
+  font-size: 0.75rem;
+  color: #b9bec8;
+}
+
+.timing-sep {
+  width: 1px;
+  height: 28px;
+  background: #2e333c;
+}
+
+.timing-reset {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 48px;
+  padding: 0 0.8rem 0 0.6rem;
+  border: none;
+  border-radius: 24px;
+  background: none;
+  color: #b9bec8;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+/* Untimed lyrics: a small note under the lyrics area, never over the lines. */
+.no-timing-note {
+  align-self: center;
+  margin: 0.25rem 0 0.75rem;
+  padding: 0.2rem 0.75rem;
+  border: 1px solid rgba(122, 127, 138, 0.4);
+  border-radius: 999px;
+  color: var(--color-fg-dim);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.np-icon-button {
+  display: flex;
+  flex-shrink: 0;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--color-fg-dim);
+  font: inherit;
+  cursor: pointer;
+}

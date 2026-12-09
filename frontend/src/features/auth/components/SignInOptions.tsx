@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { Anchor, Button, Divider, Group, PinInput, Stack, Text, TextInput } from "@mantine/core";
+import { IconBrandGithub, IconMail } from "@tabler/icons-react";
 import { useI18n } from "../../../i18n";
 import { ApiError } from "../../../lib/api";
 import { devSignIn, emailSignIn, githubSignInUrl, googleSignInUrl, sendEmailCode } from "../api/useMe";
 import type { Me } from "../types";
-import "./signin.css";
 
 /**
  * Every way in, wherever someone has to sign in (the front page, a phone approving a
@@ -12,25 +13,31 @@ import "./signin.css";
  */
 export function SignInOptions({ me, next = "/", onSignedIn }: { me: Me; next?: string; onSignedIn: () => void }) {
   const { t } = useI18n();
+  const hasOAuth = me.google_enabled || me.github_enabled;
   return (
-    <div className="signin">
-      {me.google_enabled || me.github_enabled ? (
-        <div className="signin-providers">
-          {me.google_enabled ? (
-            <button className="signin-btn signin-primary" onClick={() => window.location.assign(googleSignInUrl(next))}>
-              <GoogleMark /> {t.hero.google}
-            </button>
-          ) : null}
-          {me.github_enabled ? (
-            <button className="signin-btn" onClick={() => window.location.assign(githubSignInUrl(next))}>
-              <GitHubMark /> {t.hero.github}
-            </button>
-          ) : null}
-        </div>
+    <Stack gap="md" maw="measureSm">
+      {hasOAuth ? (
+        <Stack gap="xs">
+          <Group gap="sm">
+            {me.google_enabled ? (
+              <Button size="md" variant="white" color="dark" leftSection={<GoogleMark />} onClick={() => window.location.assign(googleSignInUrl(next))}>
+                {t.hero.google}
+              </Button>
+            ) : null}
+            {me.github_enabled ? (
+              <Button size="md" variant="default" leftSection={<IconBrandGithub size={18} />} onClick={() => window.location.assign(githubSignInUrl(next))}>
+                {t.hero.github}
+              </Button>
+            ) : null}
+          </Group>
+          <Text size="sm" c="dimmed">
+            {t.signin.oauthNote}
+          </Text>
+        </Stack>
       ) : null}
-      {me.email_enabled ? <EmailCode showDivider={me.google_enabled || me.github_enabled} onSignedIn={onSignedIn} /> : null}
+      {me.email_enabled ? <EmailCode showDivider={hasOAuth} onSignedIn={onSignedIn} /> : null}
       {me.dev_login ? <DevSignIn onSignedIn={onSignedIn} /> : null}
-    </div>
+    </Stack>
   );
 }
 
@@ -85,93 +92,112 @@ function EmailCode({ showDivider, onSignedIn }: { showDivider: boolean; onSigned
   };
 
   return (
-    <div className="signin-email">
-      {showDivider ? <div className="signin-or">{t.signin.or}</div> : null}
+    <Stack gap="sm">
+      {showDivider ? <Divider label={t.signin.or} labelPosition="center" /> : null}
       {sentTo === null ? (
-        <form
-          className="signin-row"
+        <Group
+          component="form"
+          gap="xs"
+          wrap="nowrap"
           onSubmit={(e) => {
             e.preventDefault();
             send(email.trim());
           }}
         >
-          <input
+          <TextInput
+            flex={1}
             type="email"
             autoComplete="email"
             aria-label={t.signin.email}
             placeholder="you@example.com"
+            leftSection={<IconMail size={18} />}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => setEmail(e.currentTarget.value)}
             required
           />
-          <button className="signin-btn" type="submit" disabled={busy || !email.includes("@")}>
+          <Button type="submit" size="md" variant="default" disabled={busy || !email.includes("@")}>
             {t.signin.send}
-          </button>
-        </form>
+          </Button>
+        </Group>
       ) : (
         <>
-          <p className="signin-note">
-            {t.signin.sentTo} <b>{sentTo}</b>
-          </p>
-          <form
-            className="signin-row"
+          <Text size="sm" c="dimmed">
+            {t.signin.sentTo}{" "}
+            <Text span c="bright" fw={600}>
+              {sentTo}
+            </Text>
+          </Text>
+          <Group
+            component="form"
+            gap="xs"
             onSubmit={(e) => {
               e.preventDefault();
               verify();
             }}
           >
-            <input
-              className="signin-code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
+            <PinInput
+              length={6}
+              type="number"
+              oneTimeCode
               aria-label={t.signin.code}
-              placeholder="000000"
-              maxLength={6}
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+              onChange={setCode}
               autoFocus
+              size="md"
             />
-            <button className="signin-btn signin-primary" type="submit" disabled={busy || code.length !== 6}>
+            <Button type="submit" size="md" disabled={busy || code.length !== 6}>
               {t.signin.submit}
-            </button>
-          </form>
-          <div className="signin-links">
-            <button type="button" disabled={busy || wait > 0} onClick={() => send(sentTo)}>
+            </Button>
+          </Group>
+          <Group gap="lg">
+            <Anchor component="button" type="button" size="sm" c="dimmed" disabled={busy || wait > 0} onClick={() => send(sentTo)}>
               {wait > 0 ? t.signin.resendIn.replace("{s}", String(wait)) : t.signin.resend}
-            </button>
-            <button
+            </Anchor>
+            <Anchor
+              component="button"
               type="button"
+              size="sm"
+              c="dimmed"
               onClick={() => {
                 setSentTo(null);
                 setError("");
               }}
             >
               {t.signin.other}
-            </button>
-          </div>
+            </Anchor>
+          </Group>
         </>
       )}
-      {error ? <p className="signin-error">{error}</p> : null}
-    </div>
+      {error ? (
+        <Text size="sm" c="red">
+          {error}
+        </Text>
+      ) : null}
+    </Stack>
   );
 }
 
 function DevSignIn({ onSignedIn }: { onSignedIn: () => void }) {
+  const [email, setEmail] = useState("");
   return (
-    <form
-      className="signin-row"
+    <Group
+      component="form"
+      gap="xs"
+      wrap="nowrap"
       onSubmit={(e) => {
         e.preventDefault();
-        const email = new FormData(e.currentTarget).get("email") as string;
         devSignIn(email).then(onSignedIn);
       }}
     >
-      <input name="email" placeholder="dev sign-in: you@example.com" />
-      <button className="signin-btn" type="submit">Go</button>
-    </form>
+      <TextInput flex={1} name="email" placeholder="dev sign-in: you@example.com" value={email} onChange={(e) => setEmail(e.currentTarget.value)} />
+      <Button type="submit" size="md" variant="default">
+        Go
+      </Button>
+    </Group>
   );
 }
 
+/** Google's own multi-colour "G" (its sign-in branding asks for it, so not a mono icon). */
 function GoogleMark() {
   return (
     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden>
@@ -179,14 +205,6 @@ function GoogleMark() {
       <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
       <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
       <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
-    </svg>
-  );
-}
-
-function GitHubMark() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden fill="currentColor">
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
     </svg>
   );
 }

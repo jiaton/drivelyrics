@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
 import { useNowPlayingStream } from "../api/useNowPlayingStream";
 import { toLyricsData, useLyrics } from "../api/useLyrics";
 import { api, ApiError } from "../../../lib/api";
@@ -7,15 +7,24 @@ import type { Sources, SourceName } from "../api/useSources";
 import { navigate } from "../../../lib/nav";
 import { useWakeLock } from "../hooks/useWakeLock";
 import { LyricsView } from "./LyricsView";
-import { LyricsPicker } from "./LyricsPicker";
+import { RefreshIsland } from "./RefreshIsland";
+import { LyricsHeaderActions, LyricsSettings } from "./LyricsHeaderActions";
+import { SourceGlyph } from "./SourceGlyph";
+import { SyncOffsetControl } from "./SyncOffsetControl";
 import { LoadingSpinner } from "../../../components/ui/LoadingSpinner";
 import { Button } from "../../../components/ui/Button";
 import { usePreferences } from "../../preferences/api/usePreferences";
-import { SettingsModal } from "../../preferences/components/SettingsModal";
 import type { User } from "../../auth/types";
 import type { LyricsPayload, TrackRef } from "../types";
 import { useI18n } from "../../../i18n";
+import { lazyKit } from "../../../components/ui/lazyKit";
+import { LiveRoomButton } from "../../rooms/host/LiveRoomButton";
+import { useRoomPresentation } from "../../rooms/host/RoomHostProvider";
+import { lyricsIdentity, type LocalPresentation } from "../../rooms/host/hostApi";
 import "./NowPlayingScreen.css";
+
+// Kit picker: loaded on first open, so this screen's chunk carries no UI kit.
+const LyricsPicker = lazyKit(() => import("./LyricsPicker").then((m) => m.LyricsPicker));
 
 const headerButton: React.CSSProperties = {
   background: "none",
@@ -32,17 +41,15 @@ export function NowPlayingScreen({
   sources,
   selectSource,
   onSpotifyDisconnected,
-  onOpenSpotifySetup,
 }: {
   user: User;
   lyricsSources: string[];
   sources: Sources;
   selectSource: (source: SourceName) => Promise<void>;
   onSpotifyDisconnected: () => void;
-  onOpenSpotifySetup: () => void;
 }) {
   const { t } = useI18n();
-  const { nowPlaying, status, latestRef } = useNowPlayingStream(onSpotifyDisconnected);
+  const { nowPlaying, status, latestRef } = useNowPlayingStream(sources.effective, onSpotifyDisconnected);
   const trackId = nowPlaying?.track_id ?? null;
   // One object per track, so hooks keyed on it don't refire on every SSE tick.
   const track = useMemo<TrackRef | null>(
@@ -57,9 +64,17 @@ export function NowPlayingScreen({
   // What decides the server's source order for this user (backend: source_order), as
   // the server last confirmed it — see usePreferences.
   const sourceKey = !saved ? "" : saved.lyrics_source === "auto" ? `auto:${saved.show_translation}` : saved.lyrics_source;
-  const { lines, translationLines, romanizationLines, cantonese, source: shownSource, loading, error, replace } = useLyrics(saved ? track : null, sourceKey);
+  const { lines, translationLines, romanizationLines, cantonese, synced, source: shownSource, songId, loading, error, replace, resolved } = useLyrics(saved ? track : null, sourceKey);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const { effective } = sources;
+  const renderedTrackId = resolved && !loading && !error && nowPlaying?.source === effective ? trackId : null;
+  const presentation = useMemo<LocalPresentation | undefined>(() => effective ? {
+    mode: "live",
+    source: effective,
+    ...(renderedTrackId && { lyrics: { track_id: renderedTrackId, identity: lyricsIdentity(shownSource, songId) } }),
+  } : undefined, [effective, renderedTrackId, shownSource, songId]);
+  useRoomPresentation(presentation);
 
   // The reader's vote on whether this track is Cantonese (theirs to decide, one vote for others).
   const setCantonese = (value: boolean) => {
@@ -73,35 +88,29 @@ export function NowPlayingScreen({
   };
 
   // The feed only updates when asked: refresh after skipping tracks (debounced server-side).
-  const [refreshNote, setRefreshNote] = useState<string | null>(null);
-  const refreshFeed = (confirmOverBudget = false) => {
+  // Resolves null when asked, or with why it was refused (the refresh pill shows it).
+  const refreshFeed = (confirmOverBudget = false): Promise<string | null> =>
     feedApi
       .refresh(confirmOverBudget)
-      .then(() => setRefreshNote(null))
+      .then(() => null)
       .catch((err: Error) => {
         if (err instanceof ApiError && err.status === 409 && !confirmOverBudget) {
-          if (window.confirm(t.app.refreshBudgetConfirm)) refreshFeed(true);
-          return;
+          return window.confirm(t.app.refreshBudgetConfirm) ? refreshFeed(true) : null;
         }
-        setRefreshNote(err instanceof ApiError && err.message === "hourly" ? t.app.refreshHourly : t.app.refreshTooSoon);
-        window.setTimeout(() => setRefreshNote(null), 4000);
+        return err instanceof ApiError && err.message === "hourly" ? t.app.refreshHourly : t.app.refreshTooSoon;
       });
-  };
+
+  // The on-screen timing control: applied at once, saved once the taps stop.
+  const setSyncOffset = useCallback((ms: number) => updatePreferences({ sync_offset_ms: ms }, { debounceMs: 600 }), [updatePreferences]);
 
   useWakeLock(preferences.keep_screen_awake && !!nowPlaying?.is_playing);
 
   // No full-screen wait for the first snapshot: the header and its buttons are usable at
   // once, and only the lyrics area says it's connecting (a car's network can take seconds).
   const showAlbumArt = preferences.show_album_art && !!nowPlaying?.album_art_url;
-  const isFeed = (nowPlaying?.source ?? sources.effective) === "feed";
-  const refreshButton = isFeed ? (
-    <button onClick={() => refreshFeed()} aria-label={t.app.refresh} title={t.app.refresh} style={{ ...headerButton, display: "flex", padding: 4 }}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <path d="M20 12a8 8 0 1 1-2.34-5.66" />
-        <path d="M20 4v5h-5" />
-      </svg>
-    </button>
-  ) : null;
+  const source = nowPlaying?.source ?? sources.effective ?? "spotify";
+  const isFeed = source === "feed";
+  const refreshButton = isFeed ? <RefreshIsland nowPlaying={nowPlaying} onRefresh={() => refreshFeed()} /> : null;
 
   return (
     <div className="now-playing-screen">
@@ -110,46 +119,24 @@ export function NowPlayingScreen({
       ) : null}
 
       <div className="now-playing-content">
-        <header
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "0.75rem",
-            padding: "1rem 1.5rem",
-            color: "var(--color-fg-dim)",
-          }}
-        >
-          <span
-            aria-hidden
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: "50%",
-              // green connected, grey still connecting, red lost (EventSource retries on its own)
-              background: status === "open" ? "var(--color-accent)" : status === "connecting" ? "var(--color-fg-dim)" : "var(--color-error)",
-              flexShrink: 0,
-            }}
-          />
-          {showAlbumArt ? (
-            <img src={nowPlaying?.album_art_url ?? ""} alt="" width={28} height={28} style={{ borderRadius: 4, flexShrink: 0 }} />
-          ) : null}
-          {sources.spotify_connected && sources.feed_enabled ? (
-            <span style={{ fontSize: "0.7rem", border: "1px solid var(--color-fg-dim)", borderRadius: 999, padding: "0.05rem 0.5rem", flexShrink: 0 }}>
-              {t.app.sourceLabels[nowPlaying?.source ?? sources.effective ?? ""] ?? ""}
-            </span>
-          ) : null}
-          {isFeed && nowPlaying?.notice ? (
-            // A status, not a popup: shown while a limit stops reads, gone when it lifts.
-            <button
-              onClick={() => navigate("/feed")}
-              title={`${t.app.notices[nowPlaying.notice] ?? ""}. ${t.app.noticeHint}`}
-              style={{ ...headerButton, fontSize: "0.7rem", color: "var(--color-error)", border: "1px solid var(--color-error)", borderRadius: 999, padding: "0.05rem 0.5rem", whiteSpace: "nowrap" }}
-            >
-              {t.app.notices[nowPlaying.notice] ?? ""}
-            </button>
-          ) : null}
-          <span style={{ fontSize: "0.9rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
-            {refreshNote ?? (nowPlaying?.track_id ? `${nowPlaying.name} — ${nowPlaying.artist ?? ""}` : "")}
+        {/* Laid out in NowPlayingScreen.css (.np-header): one line on car widths, title
+            over artist on phones, switched by a media query, not by JS. */}
+        <header className="np-header">
+          <SourceGlyph source={source} status={status} />
+          {showAlbumArt ? <img className="np-art" src={nowPlaying?.album_art_url ?? ""} alt="" width={28} height={28} /> : null}
+          <span className={`np-now${status === "error" ? " lost" : ""}`}>
+            {nowPlaying?.track_id ? (
+              <>
+                <span className="np-now-title">{nowPlaying.name}</span>
+                <span className="np-now-sep"> — </span>
+                <span className="np-now-artist">
+                  {status === "error" ? <span className="np-now-state">{t.app.reconnecting} · </span> : null}
+                  {nowPlaying.artist ?? ""}
+                </span>
+              </>
+            ) : status !== "open" ? (
+              <span className="np-now-state">{status === "error" ? t.app.reconnecting : t.app.connecting}</span>
+            ) : null}
           </span>
           {refreshButton}
           {track && lines.length > 0 ? (
@@ -157,22 +144,10 @@ export function NowPlayingScreen({
               {t.app.wrongLyrics}
             </button>
           ) : null}
-          <button onClick={() => navigate("/listen")} aria-label={t.app.openListen} title={t.app.openListen} style={{ ...headerButton, display: "flex", padding: 4 }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-            </svg>
-          </button>
-          <button onClick={() => navigate("/search")} aria-label={t.app.openSearch} title={t.app.openSearch} style={{ ...headerButton, display: "flex", padding: 4 }}>
-            {/* An SVG, not a glyph: the car browser's fonts may not have one. */}
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="M15.5 15.5 21 21" />
-            </svg>
-          </button>
-          <button onClick={() => setSettingsOpen(true)} aria-label={t.app.openSettings} style={{ ...headerButton, fontSize: "1.2rem" }}>
-            ⚙
-          </button>
+          {/* Untimed lyrics have no timing to nudge. */}
+          {track && lines.length > 0 && synced ? <SyncOffsetControl value={preferences.sync_offset_ms} onChange={setSyncOffset} /> : null}
+          <LyricsHeaderActions onOpenSettings={() => setSettingsOpen(true)} />
+          <LiveRoomButton />
         </header>
 
         <div style={{ flex: 1, minHeight: 0 }}>
@@ -206,21 +181,28 @@ export function NowPlayingScreen({
               </Button>
             </div>
           ) : (
-            <LyricsView
-              lines={lines}
-              translationLines={translationLines}
-              showTranslation={preferences.show_translation}
-              romanizationLines={romanizationLines}
-              showJyutping={preferences.show_jyutping}
-              syncOffsetMs={preferences.sync_offset_ms}
-              nowPlayingRef={latestRef}
-            />
+            // Untimed lyrics (picked by hand): static like search's, scrolled by hand.
+            <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+              <div style={{ flex: 1, minHeight: 0 }}>
+                <LyricsView
+                  lines={lines}
+                  translationLines={translationLines}
+                  showTranslation={preferences.show_translation}
+                  romanizationLines={romanizationLines}
+                  showJyutping={preferences.show_jyutping}
+                  syncOffsetMs={preferences.sync_offset_ms}
+                  nowPlayingRef={synced ? latestRef : undefined}
+                />
+              </div>
+              {!synced ? <div className="no-timing-note">{t.app.noTiming}</div> : null}
+            </div>
           )}
         </div>
       </div>
 
+      <Suspense fallback={null}>
       {settingsOpen ? (
-        <SettingsModal
+        <LyricsSettings
           user={user}
           lyricsSources={lyricsSources}
           preferences={preferences}
@@ -228,7 +210,6 @@ export function NowPlayingScreen({
           sources={sources}
           onSelectSource={(source) => selectSource(source).catch(() => undefined)}
           onChange={updatePreferences}
-          onOpenSpotifySetup={onOpenSpotifySetup}
           onClose={() => setSettingsOpen(false)}
         />
       ) : null}
@@ -236,6 +217,7 @@ export function NowPlayingScreen({
         <LyricsPicker
           track={track}
           shownSource={lines.length > 0 ? shownSource : ""}
+          clock={{ nowPlayingRef: latestRef, syncOffsetMs: preferences.sync_offset_ms }}
           onChosen={(data) => {
             replace(track.trackId, data);
             setPickerOpen(false);
@@ -243,6 +225,7 @@ export function NowPlayingScreen({
           onClose={() => setPickerOpen(false)}
         />
       ) : null}
+      </Suspense>
     </div>
   );
 }

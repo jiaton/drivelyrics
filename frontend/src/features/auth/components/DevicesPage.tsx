@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "../../../components/ui/Button";
-import { Page } from "../../../components/ui/Page";
+import { Button, Divider, Group, Stack, Text } from "@mantine/core";
+import { BackButton } from "../../../components/shared/BackButton";
+import { PageShell } from "../../../components/shared/PageShell";
 import { useI18n } from "../../../i18n";
 import { fill } from "../../../i18n/rich";
 import { navigate } from "../../../lib/nav";
@@ -25,44 +26,50 @@ export function DevicesPage() {
     new Date(seconds * 1000).toLocaleDateString(lang === "zh" ? "zh-CN" : "en", { year: "numeric", month: "short", day: "numeric" });
 
   return (
-    <Page>
-      <button onClick={() => navigate("/")} style={{ alignSelf: "flex-start", background: "none", border: "none", color: "var(--color-fg-dim)", fontSize: "1rem", padding: 0, cursor: "pointer", fontFamily: "inherit" }}>
-        {td.back}
-      </button>
-      <h1 style={{ margin: 0 }}>{td.title}</h1>
-      <p style={{ margin: 0, color: "var(--color-fg-dim)", lineHeight: 1.5 }}>{td.intro}</p>
-      {error ? <p style={{ margin: 0, color: "var(--color-error)" }}>{error}</p> : null}
-      <div style={{ display: "flex", flexDirection: "column" }}>
+    <PageShell title={td.title} back={<BackButton label={td.back} onClick={() => navigate("/")} />}>
+      <Text c="dimmed">{td.intro}</Text>
+      {error ? <Text c="red">{error}</Text> : null}
+      <Stack gap={0}>
         {sessions?.map((s) => (
-          <div key={s.id} style={{ display: "flex", alignItems: "center", gap: "1rem", padding: "0.9rem 0", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ color: "var(--color-fg)" }}>
-                {s.device || td.unknown}
-                {s.current ? <span style={{ color: "var(--color-accent)", fontSize: "0.85rem" }}> · {td.thisDevice}</span> : null}
-              </div>
-              <div style={{ color: "var(--color-fg-dim)", fontSize: "0.85rem", marginTop: 2 }}>
-                {fill(td.signedIn, { via: td.via[s.via] ?? s.via, date: date(s.created_at) })} · {fill(td.lastUsed, { date: date(s.last_seen_at) })}
-              </div>
-            </div>
-            {s.current ? null : (
-              <Button variant="secondary" onClick={() => signOutSession(s.id).then(load, (err: Error) => setError(err.message))}>
-                {td.signOut}
-              </Button>
-            )}
-          </div>
+          <Stack key={s.id} gap={0}>
+            <Group justify="space-between" wrap="nowrap" py="sm">
+              <Stack gap="3xs">
+                <Text>
+                  {s.device || td.unknown}
+                  {s.current ? (
+                    <Text span c="green" size="sm">
+                      {" "}
+                      · {td.thisDevice}
+                    </Text>
+                  ) : null}
+                </Text>
+                <Text size="sm" c="dimmed">
+                  {fill(td.signedIn, { via: td.via[s.via] ?? s.via, date: date(s.created_at) })} · {fill(td.lastUsed, { date: date(s.last_seen_at) })}
+                </Text>
+              </Stack>
+              {s.current ? null : (
+                <Button variant="default" onClick={() => signOutSession(s.id).then(load, (err: Error) => setError(err.message))}>
+                  {td.signOut}
+                </Button>
+              )}
+            </Group>
+            <Divider />
+          </Stack>
         ))}
-      </div>
+      </Stack>
       {sessions ? (
-        <Button
-          variant="secondary"
-          style={{ alignSelf: "flex-start", color: "var(--color-error)", borderColor: "var(--color-error)" }}
-          onClick={() => {
-            if (window.confirm(td.everywhereConfirm)) signOutEverywhere().catch((err: Error) => setError(err.message));
-          }}
-        >
-          {td.everywhere}
-        </Button>
+        <Group>
+          <Button
+            variant="outline"
+            color="red"
+            onClick={() => {
+              if (window.confirm(td.everywhereConfirm)) signOutEverywhere().catch((err: Error) => setError(err.message));
+            }}
+          >
+            {td.everywhere}
+          </Button>
+        </Group>
       ) : null}
-    </Page>
+    </PageShell>
   );
 }

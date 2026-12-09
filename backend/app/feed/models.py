@@ -39,3 +39,14 @@ class FeedUsage(SQLModel, table=True):
     user_id: int = Field(primary_key=True, foreign_key="users.id")
     month: str = Field(primary_key=True)  # "2026-10", UTC
     fetches: int = Field(default=0)
+
+
+class FeedDispatch(SQLModel, table=True):
+    """One durable hourly bucket and write-ahead dispatch reservation per owner."""
+
+    user_id: int = Field(primary_key=True, foreign_key="users.id", ondelete="CASCADE")
+    tokens: float
+    bucket_at_ms: float
+    per_hour: int
+    last_attempt_ms: float = 0
+    last_id: str = ""

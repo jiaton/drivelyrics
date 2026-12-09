@@ -1,0 +1,43 @@
+.kit .room-invite-panel {
+  background: #17221a;
+  border: 1px solid #36503d;
+  border-radius: var(--mantine-radius-md);
+  padding: 0.875rem 0.75rem 1rem;
+  text-align: center;
+}
+
+.kit .room-invite-label {
+  color: #b4d6bf;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 650;
+}
+
+.kit .room-invite-code {
+  color: #ecfff1;
+  font: 720 clamp(2.25rem, 5vw, 3.5rem)/1.12 ui-monospace, monospace;
+  letter-spacing: 0.09em;
+  margin-block: 0.45rem 0.5rem;
+  white-space: nowrap;
+}
+
+.kit .room-invite-link {
+  color: var(--mantine-color-text);
+  font: 0.85rem ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+.kit .room-invite-qr {
+  flex: none;
+  margin: 0;
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  color: var(--mantine-color-dimmed);
+  font-size: 0.65rem;
+}
+
+.kit .room-invite-qr img {
+  display: block;
+  background: white;
+  border-radius: 0.3rem;
+}

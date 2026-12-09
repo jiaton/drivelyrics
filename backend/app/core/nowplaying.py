@@ -20,6 +20,13 @@ class NowPlaying:
     # Why the feed may not be up to date: a limit stops reads ("hourly" / "monthly": this
     # app's; "receiver_hourly" / "receiver_monthly": the user's side's own). None = fine.
     notice: str | None = None
+    # Feed only: when the next automatic fetch is due, in ms from when this snapshot was
+    # made (relative, so screens count down on their own clock), and why — or why there
+    # is none ("paused", "monthly"). Both None for Spotify.
+    next_fetch_in_ms: int | None = None
+    next_fetch_reason: str | None = None
+    # Internal observation time for feed positions extrapolated before publication.
+    measured_at: float | None = None
 
 
 # Broadcast sentinels besides NowPlaying snapshots:

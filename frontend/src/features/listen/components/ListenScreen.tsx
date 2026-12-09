@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "../../../components/ui/Button";
+import { Button, Group, Stack, Text } from "@mantine/core";
+import { IconChevronDown, IconChevronLeft, IconKey } from "@tabler/icons-react";
 import { LoadingSpinner } from "../../../components/ui/LoadingSpinner";
+import { LyricsArea } from "../../../components/ui/LyricsArea";
+import { RoundButton } from "../../../components/ui/RoundButton";
+import { ToggleChip } from "../../../components/ui/ToggleChip";
 import { ApiError } from "../../../lib/api";
 import { navigate } from "../../../lib/nav";
 import { fill } from "../../../i18n/rich";
@@ -11,14 +15,17 @@ import { useWakeLock } from "../../now-playing/hooks/useWakeLock";
 import type { ClientNowPlaying, LyricLine, TrackRef } from "../../now-playing/types";
 import { usePreferences } from "../../preferences/api/usePreferences";
 import { candidatesOf, firstWithLyrics, listenApi, trackOf, type KeyStatus, type Recognized } from "../api/listenApi";
-import { clockFrom, nextListenAt, positionAt, setPosition } from "../lib/clock";
+import { useRoomController, useRoomHosting, useRoomPresentation } from "../../rooms/host/RoomHostProvider";
+import { RoomHostButton } from "../../rooms/host/RoomHostButton";
+import { lyricsIdentity, type LocalPresentation } from "../../rooms/host/hostApi";
+import { OUTRO_GUESS_MS, clockFrom, nextListenAt, positionAt, setPosition } from "../lib/clock";
 import { MicRecorder } from "../lib/recorder";
 import { ListenKeySetup } from "./ListenKeySetup";
-import "../../search/components/SearchScreen.css";
 
 const FIRST_CLIP_MS = 6000; // short is enough: 6 s clips matched 100% in tests (2026-10-17)
 const LONGER_CLIP_MS = 10000; // once more, longer, before giving up
 const NUDGE_MS = 500;
+const UNKNOWN_END_MS = 120_000;
 
 type View = "loading" | "setup" | "start" | "following" | "unsupported" | "denied";
 type Activity = null | "listening" | "longer" | "recognizing";
@@ -49,6 +56,8 @@ export function ListenScreen() {
   const nextTimer = useRef<number | undefined>(undefined);
   const busy = useRef(false);
   const { preferences, saved, updatePreferences } = usePreferences();
+  const controller = useRoomController();
+  const hosting = useRoomHosting();
 
   useWakeLock(view === "following" && preferences.keep_screen_awake);
 
@@ -99,9 +108,9 @@ export function ListenScreen() {
             });
           }
           if (result.matched) {
+            const choice = await firstWithLyrics(candidatesOf(result), result.duration_ms);
             clockRef.current = clockFrom(result, startedAt);
-            setActivity("recognizing");
-            setChosen(await firstWithLyrics(candidatesOf(result), result.duration_ms));
+            setChosen(choice);
             setMatch(result);
             setPicking(false);
             setView("following");
@@ -131,6 +140,8 @@ export function ListenScreen() {
   const moveTo = (positionMs: number) => {
     if (!clockRef.current) return;
     clockRef.current = setPosition(clockRef.current, positionMs, performance.now());
+    const presentation = presentationFor(clockRef.current);
+    if (presentation) controller?.setPresentation(presentation);
     scheduleNext();
   };
   const nudge = (deltaMs: number) => clockRef.current && moveTo(positionAt(clockRef.current, performance.now()) + deltaMs);
@@ -141,7 +152,20 @@ export function ListenScreen() {
   const track = useMemo<TrackRef | null>(() => (current ? trackOf(current, match?.duration_ms) : null), [current, match]);
   const sourceKey = !saved ? "" : saved.lyrics_source === "auto" ? `auto:${saved.show_translation}` : saved.lyrics_source;
   const lyrics = useLyrics(saved ? track : null, sourceKey);
-  const lastLine = lyrics.lines.length ? lyrics.lines[lyrics.lines.length - 1].t : null;
+  // Untimed lyrics (someone picked them by hand) have no last-line time to go on.
+  const lastLine = lyrics.resolved && lyrics.synced ? lyrics.lines[lyrics.lines.length - 1]?.t ?? null : null;
+  const presentationFor = (clock: ClientNowPlaying | null): LocalPresentation | undefined => {
+    if (view !== "following" || !clock || !track || !lyrics.resolved) return undefined;
+    return {
+      mode: "listen",
+      track: { id: track.trackId, title: track.title, artist: track.artist, duration_ms: track.durationMs },
+      lyrics: lyricsIdentity(lyrics.source, lyrics.songId),
+      clock,
+      endMs: track.durationMs ?? (lastLine === null ? (clock.progress_ms ?? 0) + UNKNOWN_END_MS : lastLine + OUTRO_GUESS_MS),
+    };
+  };
+  const presentation = presentationFor(clockRef.current);
+  useRoomPresentation(presentation, { preserveWhenMissing: true });
   useEffect(() => {
     lastLineRef.current = lastLine;
     if (!match?.duration_ms && lastLine !== null) scheduleNext(); // the lyrics give a guess
@@ -149,21 +173,30 @@ export function ListenScreen() {
 
   const status = activity === "listening" ? tl.listening : activity === "longer" ? tl.longer : activity === "recognizing" ? tl.recognizing : note;
   const exit = (
-    <button className="search-link" onClick={() => navigate("/")}>
+    <Button variant="subtle" color="gray" px="xs" leftSection={<IconChevronLeft size={18} />} onClick={() => navigate("/")}>
       {tl.exit}
-    </button>
+    </Button>
   );
 
-  if (problem && !key) return <p style={{ padding: "2rem", color: "var(--color-error)" }}>{problem}</p>;
+  if (problem && !key) {
+    return (
+      <Text c="red" p="xl">
+        {problem}
+      </Text>
+    );
+  }
   if (view === "loading") return <LoadingSpinner />;
 
   if (view === "setup" && key) {
     return (
-      <div className="search-screen" style={{ overflowY: "auto" }}>
-        <header className="search-header">
+      <Stack gap={0}>
+        <Group px="md" py="sm" gap="sm" wrap="nowrap">
           {exit}
-          <span className="search-title">{tl.title}</span>
-        </header>
+          <Text c="dimmed" size="sm" truncate flex={1}>
+            {tl.title}
+          </Text>
+          <RoomHostButton />
+        </Group>
         <ListenKeySetup
           status={key}
           problem={problem}
@@ -173,117 +206,119 @@ export function ListenScreen() {
             if (next.configured) setView("start");
           }}
         />
-      </div>
+      </Stack>
     );
   }
 
   if (view !== "following") {
     const message = view === "unsupported" ? tl.unsupported : view === "denied" ? tl.denied : null;
     return (
-      <div className="search-screen">
-        <header className="search-header">
+      <Stack h="100%" gap={0}>
+        <Group px="md" py="sm" gap="sm" wrap="nowrap">
           {exit}
-          <span className="search-title">{tl.title}</span>
+          <Text c="dimmed" size="sm" truncate flex={1}>
+            {tl.title}
+          </Text>
+          <RoomHostButton />
           {key?.configured ? (
-            <button className="search-link" onClick={() => setView("setup")}>
+            <Button variant="subtle" color="gray" px="xs" leftSection={<IconKey size={18} />} onClick={() => setView("setup")}>
               {tl.keyChange}
-            </button>
+            </Button>
           ) : null}
-        </header>
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "1.25rem", padding: "1.5rem", textAlign: "center" }}>
+        </Group>
+        <Stack flex={1} align="center" justify="center" gap="lg" p="lg" ta="center">
           {message ? (
-            <p style={{ maxWidth: 420, lineHeight: 1.55 }}>{message}</p>
+            <Text maw="measureSm">{message}</Text>
           ) : (
             <>
-              <button
-                onClick={() => listen()}
-                disabled={activity !== null}
-                aria-label={tl.start}
-                style={{
-                  width: 160,
-                  height: 160,
-                  borderRadius: "50%",
-                  border: "none",
-                  background: activity ? "var(--color-accent)" : "var(--color-fg)",
-                  color: "var(--color-bg)",
-                  fontSize: "1.2rem",
-                  fontFamily: "inherit",
-                  cursor: "pointer",
-                  animation: activity ? "listen-pulse 1.2s ease-in-out infinite" : undefined,
-                }}
-              >
+              <RoundButton busy={activity !== null} label={tl.start} onClick={() => listen()}>
                 {activity ? status : tl.start}
-              </button>
-              <p style={{ maxWidth: 420, color: "var(--color-fg-dim)", lineHeight: 1.55, margin: 0 }}>{note ?? tl.hint}</p>
+              </RoundButton>
+              <Text maw="measureSm" c="dimmed">
+                {note ?? tl.hint}
+              </Text>
               {note && lastClip ? (
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.4rem", color: "var(--color-fg-dim)", fontSize: "0.85rem" }}>
-                  {tl.lastClip}
-                  <audio controls src={lastClip} style={{ maxWidth: 320 }} />
-                </div>
+                <Stack gap="2xs" align="center">
+                  <Text size="sm" c="dimmed">
+                    {tl.lastClip}
+                  </Text>
+                  <audio controls src={lastClip} />
+                </Stack>
               ) : null}
-              <p style={{ maxWidth: 420, color: "var(--color-fg-dim)", fontSize: "0.8rem", lineHeight: 1.5, margin: 0 }}>{tl.privacy}</p>
+              <Text maw="measureSm" size="xs" c="dimmed">
+                {tl.privacy}
+              </Text>
             </>
           )}
-        </div>
-        <style>{"@keyframes listen-pulse { 50% { opacity: 0.6; transform: scale(0.96); } }"}</style>
-      </div>
+        </Stack>
+      </Stack>
     );
   }
 
   return (
-    <div className="search-screen">
-      <header className="search-header">
+    <Stack h="100%" gap={0}>
+      <Group px="md" py="sm" gap="xs">
         {exit}
-        <button className="search-title search-link" style={{ textAlign: "left" }} onClick={() => setPicking((v) => !v)}>
-          {current?.title} — {current?.artist} ▾
+        <Button variant="subtle" color="gray" px="xs" rightSection={<IconChevronDown size={16} />} onClick={() => setPicking((v) => !v)}>
+          {current?.title} — {current?.artist}
           {match && !match.exact ? ` · ${tl.estimated}` : ""}
           {status ? ` · ${status}` : ""}
-        </button>
-        {lyrics.translationLines.length > 0 ? (
-          <button className="search-chip" aria-pressed={preferences.show_translation} onClick={() => updatePreferences({ show_translation: !preferences.show_translation })}>
-            {t.app.search.translation}
-          </button>
-        ) : null}
-        {lyrics.cantonese ? (
-          <button className="search-chip" aria-pressed={preferences.show_jyutping} onClick={() => updatePreferences({ show_jyutping: !preferences.show_jyutping })}>
-            {t.app.search.jyutping}
-          </button>
-        ) : null}
-        <button className="search-chip" onClick={() => nudge(-NUDGE_MS)} aria-label="-0.5 s">
-          −0.5s
-        </button>
-        <button className="search-chip" onClick={() => nudge(NUDGE_MS)} aria-label="+0.5 s">
-          +0.5s
-        </button>
-        <Button variant="secondary" style={{ padding: "0.4rem 0.9rem", fontSize: "0.85rem" }} onClick={() => listen()} disabled={activity !== null}>
-          {tl.resync}
         </Button>
-      </header>
+        <Group gap="xs" ml="auto">
+          <RoomHostButton canStart={presentation !== undefined} />
+          {lyrics.translationLines.length > 0 ? (
+            <ToggleChip pressed={preferences.show_translation} onClick={() => updatePreferences({ show_translation: !preferences.show_translation })}>
+              {t.app.search.translation}
+            </ToggleChip>
+          ) : null}
+          {lyrics.cantonese ? (
+            <ToggleChip pressed={preferences.show_jyutping} onClick={() => updatePreferences({ show_jyutping: !preferences.show_jyutping })}>
+              {t.app.search.jyutping}
+            </ToggleChip>
+          ) : null}
+          <Button size="xs" variant="default" onClick={() => nudge(-NUDGE_MS)} aria-label="-0.5 s">
+            −0.5s
+          </Button>
+          <Button size="xs" variant="default" onClick={() => nudge(NUDGE_MS)} aria-label="+0.5 s">
+            +0.5s
+          </Button>
+          <Button size="xs" variant="default" onClick={() => listen()} disabled={activity !== null}>
+            {tl.resync}
+          </Button>
+        </Group>
+      </Group>
       {picking || (!lyrics.loading && lyrics.lines.length === 0 && current) ? (
-        <div style={{ padding: "0.25rem 1.5rem 0.75rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-          <span className="search-note" style={{ padding: 0 }}>
+        <Stack gap="xs" px="lg" pb="sm">
+          <Text c="dimmed">
             {lyrics.lines.length === 0 && current ? `${fill(tl.recognizedAs, { title: current.title, artist: current.artist })}. ` : ""}
             {tl.notThisSong}
-          </span>
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          </Text>
+          <Group gap="xs">
             {candidates.map((c, i) => (
-              <button key={c.track_id} className="search-chip" aria-pressed={i === chosen} onClick={() => { setChosen(i); setPicking(false); }}>
+              <ToggleChip
+                key={c.track_id}
+                pressed={i === chosen}
+                onClick={() => {
+                  setChosen(i);
+                  setPicking(false);
+                }}
+              >
                 {c.title} — {c.artist}
-              </button>
+              </ToggleChip>
             ))}
-            <button className="search-chip" onClick={() => navigate(`/search?${new URLSearchParams({ q: current?.title ?? "" })}`)}>
+            <ToggleChip pressed={false} onClick={() => navigate(`/search?${new URLSearchParams({ q: current?.title ?? "" })}`)}>
               {tl.searchLyrics}
-            </button>
-          </div>
-        </div>
+            </ToggleChip>
+          </Group>
+        </Stack>
       ) : null}
-      <div className="search-body">
+      <LyricsArea>
         {lyrics.loading && lyrics.lines.length === 0 ? (
           <LoadingSpinner />
         ) : lyrics.lines.length === 0 ? (
-          <p className="search-note" style={{ padding: "1rem 1.75rem" }}>
+          <Text c="dimmed" px="xl" py="md">
             {tl.noLyrics}
-          </p>
+          </Text>
         ) : (
           <LyricsView
             lines={lyrics.lines}
@@ -291,12 +326,15 @@ export function ListenScreen() {
             showTranslation={preferences.show_translation}
             romanizationLines={lyrics.romanizationLines}
             showJyutping={preferences.show_jyutping}
-            nowPlayingRef={clockRef}
-            onLineTap={lockLine}
+            nowPlayingRef={lyrics.synced ? clockRef : undefined}
+            syncOffsetMs={hosting ? preferences.sync_offset_ms : undefined}
+            onLineTap={lyrics.synced ? lockLine : undefined}
           />
         )}
-      </div>
-      <p style={{ margin: 0, padding: "0.5rem 1.5rem 0.9rem", color: "var(--color-fg-dim)", fontSize: "0.8rem", textAlign: "center" }}>{tl.tapHint}</p>
-    </div>
+      </LyricsArea>
+      <Text size="xs" c="dimmed" ta="center" px="lg" py="xs">
+        {lyrics.synced ? tl.tapHint : t.app.noTiming}
+      </Text>
+    </Stack>
   );
 }

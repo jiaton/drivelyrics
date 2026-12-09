@@ -111,6 +111,7 @@ class UserPoller:
     def __init__(self, user_id: int, client: SpotifyClientPort, accounts: SpotifyAccounts) -> None:
         self.user_id = user_id
         self.broadcaster = Broadcaster()
+        self.stop_when_unwatched = False
         self._client = client
         self._accounts = accounts
         self.task: asyncio.Task | None = None
@@ -186,6 +187,14 @@ class PollerRegistry:
         if poller.task is None:
             poller.task = asyncio.create_task(poller.run())
         return poller, queue
+
+    def unsubscribe(self, poller: UserPoller, queue: asyncio.Queue, *, stop: str = "grace") -> None:
+        """`stop` as in FeedRegistry.unsubscribe_screen: "grace", "now" or "switch"."""
+        poller.broadcaster.unsubscribe(queue)
+        poller.stop_when_unwatched |= stop == "switch"
+        if (poller.stop_when_unwatched or stop == "now") and not poller.broadcaster.subscriber_count \
+                and self._pollers.get(poller.user_id) is poller:
+            self.restart(poller.user_id)
 
     def snapshot(self) -> list[tuple[int, int]]:
         """(user id, open screens) for every poller that is running right now."""

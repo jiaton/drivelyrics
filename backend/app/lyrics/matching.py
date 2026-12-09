@@ -47,6 +47,9 @@ class Candidate:
     album: str | None = None
     aliases: tuple[str, ...] = ()
     source: str = ""  # which provider's id song_id is
+    # False = known to have only untimed lyrics (LRCLIB says so in its search hits);
+    # None = not known until fetched (NetEase). Automatic matching skips False.
+    synced: bool | None = None
 
 
 @dataclass

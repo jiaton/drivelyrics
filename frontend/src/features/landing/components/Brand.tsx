@@ -1,4 +1,6 @@
-/** The logo mark (same drawing as public/favicon.svg) plus the name. */
+import { Anchor, Group, Text } from "@mantine/core";
+
+/** The logo mark (same drawing as public/favicon.svg; its colors are the artwork's own). */
 export function Logo({ size = 32 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden>
@@ -22,9 +24,13 @@ export function Logo({ size = 32 }: { size?: number }) {
 
 export function Brand() {
   return (
-    <a href="/" className="brand">
-      <Logo />
-      <span>DriveLyrics</span>
-    </a>
+    <Anchor href="/" underline="never" c="bright">
+      <Group gap="xs" wrap="nowrap">
+        <Logo />
+        <Text fw={600} size="lg">
+          DriveLyrics
+        </Text>
+      </Group>
+    </Anchor>
   );
 }

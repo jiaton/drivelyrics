@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button } from "../../../components/ui/Button";
-import { Page } from "../../../components/ui/Page";
-import { TextField } from "../../../components/ui/TextField";
+import { Button, Paper, Stack, Text, TextInput } from "@mantine/core";
+import { PageShell } from "../../../components/shared/PageShell";
 import { useI18n } from "../../../i18n";
 import { api, ApiError } from "../../../lib/api";
 import { fill } from "../../../i18n/rich";
@@ -43,13 +42,10 @@ export function PairApprove({ me, onSignedIn }: { me: Me; onSignedIn: () => void
 
   if (!me.user) {
     return (
-      <Page>
-        <h1 style={{ margin: 0 }}>{t.pair.title}</h1>
-        <p style={{ margin: 0, color: "var(--color-fg-dim)", lineHeight: 1.5 }}>
-          {t.pair.needSignIn}
-        </p>
+      <PageShell title={t.pair.title}>
+        <Text c="dimmed">{t.pair.needSignIn}</Text>
         <SignInOptions me={me} next={here} onSignedIn={onSignedIn} />
-      </Page>
+      </PageShell>
     );
   }
 
@@ -63,34 +59,51 @@ export function PairApprove({ me, onSignedIn }: { me: Me; onSignedIn: () => void
       });
   };
 
+  if (state === "done") {
+    return (
+      <PageShell title={t.pair.title}>
+        <Text size="lg">{t.pair.done}</Text>
+      </PageShell>
+    );
+  }
+
   return (
-    <Page>
-      <h1 style={{ margin: 0 }}>{t.pair.title}</h1>
-      {state === "done" ? (
-        <p style={{ margin: 0, fontSize: "1.2rem", lineHeight: 1.5 }}>{t.pair.done}</p>
-      ) : (
-        <>
-          <p style={{ margin: 0, color: "var(--color-fg-dim)", lineHeight: 1.5 }}>
-            {t.pair.warning} <b style={{ color: "var(--color-fg)" }}>{me.user.email}</b> {t.pair.warningEnd}
-          </p>
-          <TextField label={t.pair.codeLabel} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoCapitalize="characters" />
-          {info && info !== "unknown" ? (
-            <div style={{ border: "1px solid rgba(255,255,255,0.18)", borderRadius: 10, padding: "0.9rem 1rem", lineHeight: 1.5 }}>
-              <div style={{ color: "var(--color-fg-dim)", fontSize: "0.85rem" }}>{t.pair.asking}</div>
-              <div style={{ color: "var(--color-fg)", fontSize: "1.1rem" }}>{info.device || t.pair.unknownDevice}</div>
-              <div style={{ color: "var(--color-fg-dim)", fontSize: "0.9rem" }}>
-                {info.location || t.pair.unknownPlace} · {fill(t.pair.askedAt, { time: new Date(info.asked_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}
-              </div>
-              <div style={{ color: "var(--color-fg-dim)", fontSize: "0.85rem", marginTop: "0.4rem" }}>{t.pair.notYours}</div>
-            </div>
-          ) : null}
-          {info === "unknown" && state !== "error" ? <p style={{ margin: 0, color: "var(--color-error)" }}>{t.pair.expired}</p> : null}
-          {state === "error" ? <p style={{ margin: 0, color: "var(--color-error)" }}>{message === "code not found or expired" ? t.pair.expired : message}</p> : null}
-          <Button onClick={approve} disabled={state === "busy" || !info || info === "unknown"}>
-            {t.pair.approve}
-          </Button>
-        </>
-      )}
-    </Page>
+    <PageShell title={t.pair.title}>
+      <Text c="dimmed">
+        {t.pair.warning}{" "}
+        <Text span c="bright" fw={600}>
+          {me.user.email}
+        </Text>{" "}
+        {t.pair.warningEnd}
+      </Text>
+      <TextInput
+        label={t.pair.codeLabel}
+        value={code}
+        onChange={(e) => setCode(e.currentTarget.value.toUpperCase())}
+        autoCapitalize="characters"
+      />
+      {info && info !== "unknown" ? (
+        <Paper withBorder p="md" radius="md">
+          <Stack gap="3xs">
+            <Text size="sm" c="dimmed">
+              {t.pair.asking}
+            </Text>
+            <Text size="lg">{info.device || t.pair.unknownDevice}</Text>
+            <Text size="sm" c="dimmed">
+              {info.location || t.pair.unknownPlace} ·{" "}
+              {fill(t.pair.askedAt, { time: new Date(info.asked_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}
+            </Text>
+            <Text size="sm" c="dimmed" mt="xs">
+              {t.pair.notYours}
+            </Text>
+          </Stack>
+        </Paper>
+      ) : null}
+      {info === "unknown" && state !== "error" ? <Text c="red">{t.pair.expired}</Text> : null}
+      {state === "error" ? <Text c="red">{message === "code not found or expired" ? t.pair.expired : message}</Text> : null}
+      <Button onClick={approve} disabled={!info || info === "unknown"} loading={state === "busy"}>
+        {t.pair.approve}
+      </Button>
+    </PageShell>
   );
 }

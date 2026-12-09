@@ -75,5 +75,5 @@ class HttpWebhookSender(WebhookSenderPort):
                 ) as response:
                     status = response.status_code
         except httpx.HTTPError as exc:
-            return DeliveryResult(ok=False, detail=type(exc).__name__)
-        return DeliveryResult(ok=200 <= status < 300, detail=f"HTTP {status}")
+            return DeliveryResult(ok=False, detail=type(exc).__name__, uncertain=not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)))
+        return DeliveryResult(ok=200 <= status < 300, detail=f"HTTP {status}", uncertain=status >= 500)

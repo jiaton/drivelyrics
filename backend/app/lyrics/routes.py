@@ -10,7 +10,7 @@ from app.core.rate_limit import MinInterval
 from app.lyrics.cantonese import vote_cantonese
 from app.lyrics.schemas import CandidateSchema, CandidatesResponse, CantoneseRequest, ChoiceRequest, LyricsResponse, SearchHit, SearchResponse
 from app.lyrics.order import reader_order, source_order
-from app.lyrics.service import LyricsResult, LyricsService, NoSyncedLyrics, ProviderUnavailable, TrackInfo, UnknownSource
+from app.lyrics.service import LyricsResult, LyricsService, NoLyrics, ProviderUnavailable, TrackInfo, UnknownSource
 from app.preferences.service import get_preferences
 
 router = APIRouter(prefix="/api/lyrics", tags=["lyrics"])
@@ -39,6 +39,7 @@ def _response(result: LyricsResult) -> LyricsResponse:
         manual=result.manual,
         cantonese=result.cantonese,
         romanization_lines=result.romanization_lines,
+        synced=result.synced,
     )
 
 
@@ -62,8 +63,9 @@ async def get_candidates(track: TrackInfo = Depends(_track), user: User = Depend
                 duration_ms=c.candidate.duration_ms,
                 score=round(c.score, 2),
                 selected=(c.candidate.source, c.candidate.song_id) == selected,
+                synced=c.candidate.synced is not False,
             )
-            for c in await service.candidates(track)
+            for c in await service.candidates(session, track)
         ]
     )
 
@@ -75,8 +77,8 @@ async def choose(body: ChoiceRequest, user: User = Depends(current_user), sessio
         result = await service.choose(session, track, body.source, body.song_id, user.id, body.wrong_source)
     except UnknownSource:
         raise HTTPException(status_code=400, detail="unknown lyrics source")
-    except NoSyncedLyrics:
-        raise HTTPException(status_code=422, detail="that song has no synced lyrics")
+    except NoLyrics:
+        raise HTTPException(status_code=422, detail="that song has no lyrics")
     return _response(result)
 
 
@@ -97,9 +99,9 @@ async def search(q: str = Query(min_length=1, max_length=100), user: User = Depe
     query = q.strip()
     prefs = get_preferences(session, user.id)
     order = source_order(TrackInfo("", query, "", None), prefs.lyrics_source, prefs.show_translation)
-    hits = await service.search(query, order)
+    hits = await service.search(session, query, order)
     return SearchResponse(
-        results=[SearchHit(source=h.source, song_id=h.song_id, name=h.name, artists=h.artists, album=h.album, duration_ms=h.duration_ms) for h in hits]
+        results=[SearchHit(source=h.source, song_id=h.song_id, name=h.name, artists=h.artists, album=h.album, duration_ms=h.duration_ms, synced=h.synced is not False) for h in hits]
     )
 
 
@@ -117,7 +119,7 @@ async def song(
         return _response(await service.song(session, source, song_id))
     except UnknownSource:
         raise HTTPException(status_code=400, detail="unknown lyrics source")
-    except NoSyncedLyrics:
-        raise HTTPException(status_code=422, detail="that song has no synced lyrics")
+    except NoLyrics:
+        raise HTTPException(status_code=422, detail="that song has no lyrics")
     except ProviderUnavailable:
         raise HTTPException(status_code=502, detail="lyrics provider unavailable")

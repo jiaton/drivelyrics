@@ -14,11 +14,13 @@ import secrets
 import time
 from collections import Counter
 from enum import Enum
+from typing import Literal
 
 from app.core.nowplaying import RESUBSCRIBE, Broadcaster, NowPlaying
-from app.feed.limits import TokenBucket, burst_for
+from app.feed import dispatch, schedule
+from app.feed.limits import burst_for
 from app.feed.ports import WebhookSenderPort
-from app.feed.schedule import RESPONSE_TIMEOUT_MS, Plan, Track, plan_next
+from app.feed.schedule import FIRST_RETRY_MS, RESPONSE_TIMEOUT_MS, Plan, Track, plan_next
 from app.feed.schemas import EventLog, FeedPush, FeedPushAck, FeedStatusResponse, FetchEvent, FetchReason, PingEvent, PushLog, StopEvent
 from app.feed.store import FeedStore, month_of
 from app.lyrics.matching import text_track_id as track_key
@@ -35,10 +37,16 @@ STALE_TRACK_MS = 10 * 60_000  # a track pushed longer ago than this isn't shown 
 OVERRUN_MS = 20_000  # past the track's end by this much with no update: show it stopped
 CLOCK_TRUST_MS = 5 * 60_000  # a client's measured_at further off the server clock is ignored
 WEBHOOK_PAUSE_AFTER = 10  # consecutive failures
+# A scheduler started by a room's guests (no screen of the user's own open) asks for an
+# "opened" fetch only if the last one is older than this: guests joining and leaving
+# must not run up the user's bill (at most 6 such fetches an hour).
+ROOM_OPEN_GAP_MS = 10 * 60_000
+Release = Literal["grace", "now", "switch"]
 
 
 class StopReason(str, Enum):
     UNWATCHED = "unwatched"
+    SWITCHED = "switched"
     DISABLED = "disabled"
     CRASHED = "crashed"
     SHUTDOWN = "shutdown"
@@ -62,6 +70,7 @@ class UserFeed:
     def __init__(self, user_id: int, store: FeedStore, sender: WebhookSenderPort, counters: Counter[str], clock=_now_ms) -> None:
         self.user_id = user_id
         self.screens = Broadcaster()
+        self.stop_when_unwatched = False
         self.receivers: set[asyncio.Queue] = set()
         self.track: Track | None = None
         self.task: asyncio.Task | None = None
@@ -71,14 +80,16 @@ class UserFeed:
         self._clock = clock
         self._wake = asyncio.Event()
         self._cancel_reason = StopReason.SHUTDOWN
-        self._last_fetch_ms = 0.0
+        self._last_fetch_ms = dispatch.last_attempt(user_id)
         self._awaiting: tuple[str, float] | None = None  # (fetch id, sent at) until answered
-        self._missed = 0
+        self._missed = 0  # unanswered fetches in a row: retry pacing and the status page
+        # Started for a room's guests without a fetch: plan no retries until something
+        # real happens (a push, a fetch, the user's own screen) — see _run.
+        self._quiet = False
         self._soon: Plan | None = None  # a refresh, or a fetch for a newly connected receiver
         self._soon_over_budget = False
         self._last_refresh_request_ms = 0.0
         self._hour: collections.deque[float] = collections.deque()  # for the status page only
-        self._bucket: TokenBucket | None = None  # the hourly limit; built on first use
         self._blocked_until = 0.0
         self._webhook_failures = 0
         # Status, for the settings page.
@@ -93,7 +104,7 @@ class UserFeed:
 
     @property
     def running(self) -> bool:
-        return self.task is not None and not self.task.done()
+        return self.task is not None and not self.task.done() and not self.task.cancelling()
 
     @property
     def watching(self) -> bool:
@@ -103,13 +114,35 @@ class UserFeed:
         now = self._clock()
         track = self.track
         notice = self.blocked or (f"receiver_{self.receiver_limited}" if self.receiver_limited else "") or None
+        next_in, next_reason = self.next_fetch(now)
+        extra = {"source": "feed", "notice": notice, "next_fetch_in_ms": next_in, "next_fetch_reason": next_reason}
         if track is None or now - track.measured_ms > STALE_TRACK_MS:
-            return NowPlaying(False, None, None, None, None, None, None, now / 1000, source="feed", notice=notice)
+            return NowPlaying(False, None, None, None, None, None, None, now / 1000, **extra)
         position = track.position_at(now)
         playing = track.playing
         if playing and track.duration_ms and position > track.duration_ms + OVERRUN_MS:
             playing, position = False, track.duration_ms  # the update it needed never came
-        return NowPlaying(playing, track.key, track.title, track.artist, None, track.duration_ms, position, now / 1000, source="feed", notice=notice)
+        return NowPlaying(
+            playing, track.key, track.title, track.artist, None, track.duration_ms, position, now / 1000,
+            measured_at=track.measured_ms / 1000, **extra,
+        )
+
+    def next_fetch(self, now: float) -> tuple[int | None, str | None]:
+        """What screens show about the next automatic fetch: in how many ms (relative to
+        `now`, so no clocks are compared) and why; or no time and why there is none."""
+        if self.blocked == "monthly":
+            return None, "monthly"  # the 60 s re-check is internal, not a fetch
+        if self.blocked == "hourly" and self._blocked_until > now:
+            return int(self._blocked_until - now), "hourly"
+        if not self.running:
+            return 0, "opened"  # published just before the scheduler starts, with a fetch
+        plan = self._plan(now)
+        if plan is None:
+            return (None, "paused") if self.track is not None and not self.track.playing else (None, None)
+        return int(max(0, plan.at_ms - now)), plan.reason
+
+    def _publish(self) -> None:
+        self.screens.publish(self.snapshot())
 
     def subscribe_screen(self) -> asyncio.Queue:
         self.screens.publish(self.snapshot())  # fresh, not whatever was cached hours ago
@@ -132,6 +165,7 @@ class UserFeed:
         self.last_push = PushLog(at=now / 1000, playing=push.playing, title=title, artist=artist, source=push.source)
         self._awaiting = None
         self._missed = 0
+        self._quiet = False
         self.receiver_limited = push.limited or ""
         self._counters["feed:pushes"] += 1
         self.screens.publish(self.snapshot())
@@ -155,37 +189,69 @@ class UserFeed:
         now = self._clock()
         if now - self._last_refresh_request_ms < REFRESH_MIN_INTERVAL_MS and self._soon is None:
             raise RefreshRefused("too_soon")
-        if self._bucket_now(now).available(now) < 1:
+        if self.hour_left() < 1:
             raise RefreshRefused("hourly")
         if not confirm_over_budget and self._over_budget(now):
             raise RefreshRefused("monthly")
         self._last_refresh_request_ms = now
+        if confirm_over_budget and self.blocked == "monthly":
+            self._blocked_until = 0
         self._soon_over_budget = self._soon_over_budget or confirm_over_budget
         self._fetch_soon("refresh", REFRESH_DEBOUNCE_MS)
 
     def settings_changed(self) -> None:
         self._blocked_until = 0.0
-        self._set_blocked("")
+        self.blocked = ""
+        self._publish()  # the plan may have changed (checks, limits)
+        self._wake.set()
+
+    @property
+    def quiet(self) -> bool:
+        return self._quiet
+
+    def open_for_user(self) -> None:
+        """A screen of the user's own joins a scheduler a room started quietly."""
+        self._quiet = False
+        # As a fresh start would: fetch, unless one went out just now. After a missed
+        # one the retry plan (back now that it isn't quiet) is that fetch.
+        if not self._missed and self._clock() >= self._last_fetch_ms + FIRST_RETRY_MS:
+            self._fetch_soon("opened", 0)
         self._wake.set()
 
     async def ping(self) -> bool:
-        return await self._deliver(PingEvent(id=secrets.token_urlsafe(8), at=int(self._clock())), count=False)
+        delivered, _ = await self._deliver(PingEvent(id=secrets.token_urlsafe(8), at=int(self._clock())))
+        return delivered
 
     # --- the scheduler ----------------------------------------------------------------
 
-    def start(self) -> None:
+    def start(self, *, quiet_open: bool = False) -> None:
         self.stopped = ""
-        self.task = asyncio.create_task(self._run())
+        self.task = asyncio.create_task(self._run(quiet_open))
 
     def cancel(self, reason: StopReason) -> None:
         if self.running:
             self._cancel_reason = reason
             self.task.cancel()
 
-    async def _run(self) -> None:
+    async def _run(self, quiet_open: bool = False) -> None:
         reason = StopReason.CRASHED
         try:
-            await self._fetch("opened", over_budget=False)
+            now = self._clock()
+            if quiet_open and now < self._last_fetch_ms + ROOM_OPEN_GAP_MS:
+                # Started for a room: no fetch for opening, and no retry of an older
+                # unanswered one either (each guest's return would buy another).
+                # It waits for the usual plan (the track's end) or a push. An old
+                # unanswered fetch still counts as missed: the status page says so.
+                if self._awaiting and now - self._awaiting[1] >= RESPONSE_TIMEOUT_MS:
+                    self._missed += 1
+                self._awaiting = None
+                self._quiet = True
+            elif self._last_fetch_ms and now < self._last_fetch_ms + FIRST_RETRY_MS:
+                self._blocked_until = max(self._blocked_until, self._last_fetch_ms + FIRST_RETRY_MS)
+                self._missed = max(self._missed, 1)
+                self._publish()
+            else:
+                await self._fetch("opened", over_budget=False)
             idle_since: float | None = None
             while True:
                 now = self._clock()
@@ -193,13 +259,14 @@ class UserFeed:
                     idle_since = idle_since or now
                     if now - idle_since > GRACE_MS:
                         reason = StopReason.UNWATCHED
-                        await self._deliver(StopEvent(at=int(now)), count=False)
+                        await self._deliver(StopEvent(at=int(now)))
                         return
                 else:
                     idle_since = None
                 if self._awaiting and now - self._awaiting[1] >= RESPONSE_TIMEOUT_MS:
                     self._awaiting = None
                     self._missed += 1
+                    self._publish()  # screens: "no answer, trying again in …"
                 plan = self._plan(now)
                 if plan is not None and plan.at_ms <= now:
                     soon = self._soon is not None and plan is self._soon
@@ -218,38 +285,34 @@ class UserFeed:
         except Exception:
             log.exception("feed scheduler for user %s crashed", self.user_id)
         finally:
-            self.stopped = reason.value
-            self._soon = None
-            if reason is StopReason.DISABLED:  # can't await here; receivers only
+            if self.task is asyncio.current_task():
+                self.stopped = reason.value
+                self._soon = None
+            if reason in (StopReason.DISABLED, StopReason.SWITCHED) and self.task is asyncio.current_task():  # can't await here; receivers only
                 self._emit_to_receivers("stop", StopEvent(at=int(self._clock())).model_dump_json())
 
     def _fetch_soon(self, reason: FetchReason, delay_ms: float) -> None:
-        at = self._clock() + delay_ms
+        at = max(self._clock() + delay_ms, self._last_fetch_ms + schedule.MIN_GAP_MS)
         if self._soon is None:  # a pending one keeps its time: that's the debounce
             self._soon = Plan(at, reason)
+            self._publish()
         self._wake.set()
 
     def _plan(self, now: float) -> Plan | None:
         if self._blocked_until > now:
             return Plan(self._blocked_until, "retry")
         settings = self._store.settings(self.user_id)
-        planned = plan_next(now, self.track, self._last_fetch_ms, self._missed, settings.skip_check_s, settings.paused_check_s)
+        missed = 0 if self._quiet else self._missed
+        planned = plan_next(now, self.track, self._last_fetch_ms, missed, settings.skip_check_s, settings.paused_check_s)
         if self._soon is not None and (planned is None or self._soon.at_ms <= planned.at_ms):
+            self._soon.at_ms = max(self._soon.at_ms, self._last_fetch_ms + schedule.MIN_GAP_MS)
             return self._soon
         return planned
-
-    def _bucket_now(self, now: float) -> TokenBucket:
-        per_hour = self._store.settings(self.user_id).hourly_cap
-        if self._bucket is None:
-            self._bucket = TokenBucket.full(per_hour, now)
-        elif self._bucket.per_hour != per_hour:
-            self._bucket.set_rate(per_hour, now)
-        return self._bucket
 
     def _set_blocked(self, blocked: str) -> None:
         if blocked != self.blocked:
             self.blocked = blocked
-            self.screens.publish(self.snapshot())  # screens say why nothing updates
+            self._publish()  # screens say why nothing updates
 
     def _prune_hour(self, now: float) -> None:
         while self._hour and now - self._hour[0] >= 3_600_000:
@@ -260,29 +323,30 @@ class UserFeed:
 
     async def _fetch(self, reason: FetchReason, over_budget: bool) -> None:
         now = self._clock()
-        bucket = self._bucket_now(now)
-        if bucket.available(now) < 1:
-            self._blocked_until = bucket.next_at(now)
-            self._set_blocked("hourly")
-            return
-        if not over_budget and self._over_budget(now):
-            self._blocked_until = now + 60_000  # re-checked; settings changes wake it
-            self._set_blocked("monthly")
-            return
-        self._set_blocked("")
         event = FetchEvent(id=secrets.token_urlsafe(8), reason=reason, at=int(now))
-        self._last_fetch_ms = now  # even when undelivered: never spin
-        # Awaiting from before sending: the answer can arrive before the webhook call returns.
+        month = month_of(now / 1000)
+        blocked = dispatch.reserve(self.user_id, now, month, event.id, over_budget)
+        if blocked:
+            self._blocked_until = blocked.until_ms
+            self.blocked = blocked.reason if blocked.reason != "retry" else ""
+            self._publish()
+            return
+        self._blocked_until = 0
+        self._set_blocked("")
+        self._quiet = False  # a fetch went out: retry it as usual if unanswered
+        self._last_fetch_ms = now
+        # A receiver may push before the webhook returns.
         self._awaiting = (event.id, now)
-        delivered = await self._deliver(event, count=True)
+        delivered, uncertain = await self._deliver(event)
+        charged = delivered or uncertain
+        dispatch.settle(self.user_id, month, event.id, refund=not charged)
         self.last_event = EventLog(at=now / 1000, reason=reason, delivered=delivered)
-        if delivered:
-            bucket.take(now)
+        if charged:
+            self._counters["feed:fetches"] += 1
             self._prune_hour(now)
             self._hour.append(now)
-            self._store.count_fetch(self.user_id, month_of(now / 1000))
         elif self._awaiting and self._awaiting[0] == event.id:
-            self._awaiting = None  # nobody received it, so nobody can answer
+            self._awaiting = None
 
     def _emit_to_receivers(self, event_type: str, body: str) -> int:
         for queue in self.receivers:
@@ -291,12 +355,14 @@ class UserFeed:
             queue.put_nowait((event_type, body))
         return len(self.receivers)
 
-    async def _deliver(self, event: FetchEvent | PingEvent | StopEvent, count: bool) -> bool:
+    async def _deliver(self, event: FetchEvent | PingEvent | StopEvent) -> tuple[bool, bool]:
         body = event.model_dump_json()
         delivered = self._emit_to_receivers(event.type, body) > 0
+        uncertain = False
         webhook = self._store.webhook(self.user_id)
         if webhook is not None and not webhook.paused:
             result = await self._sender.deliver(webhook.url, webhook.secret, body.encode(), event.type)
+            uncertain = result.uncertain
             self.webhook_detail = result.detail
             if result.ok:
                 self._webhook_failures = 0
@@ -307,9 +373,7 @@ class UserFeed:
                 if self._webhook_failures >= WEBHOOK_PAUSE_AFTER:
                     self._store.pause_webhook(self.user_id)
                     self.webhook_detail = f"paused after {WEBHOOK_PAUSE_AFTER} failures: {result.detail}"
-        if delivered and count:
-            self._counters["feed:fetches"] += 1
-        return delivered
+        return delivered, uncertain
 
     def webhook_state(self) -> tuple[str, str]:
         webhook = self._store.webhook(self.user_id)
@@ -327,7 +391,7 @@ class UserFeed:
 
     def hour_left(self) -> int:
         now = self._clock()
-        return self._bucket_now(now).available(now)
+        return dispatch.available(self.user_id, now, self._store.settings(self.user_id).hourly_cap)
 
     @property
     def not_responding(self) -> bool:
@@ -376,12 +440,26 @@ class FeedRegistry:
             feed = self._feeds[user_id] = UserFeed(user_id, self.store, self._sender, self.counters)
         return feed
 
-    def subscribe_screen(self, user_id: int) -> tuple[UserFeed, asyncio.Queue]:
+    def subscribe_screen(self, user_id: int, *, room: bool = False) -> tuple[UserFeed, asyncio.Queue]:
+        """`room`: a room's guests are watching, not the user. A scheduler they start
+        must not cost the user a fetch just for opening (guests come and go)."""
         feed = self.feed(user_id)
         queue = feed.subscribe_screen()
         if not feed.running:
-            feed.start()
+            feed.start(quiet_open=room)
+        elif not room and feed.quiet:
+            feed.open_for_user()  # the user's own screen gets its "opened" fetch after all
         return feed, queue
+
+    def unsubscribe_screen(self, feed: UserFeed, queue: asyncio.Queue, *, stop: Release = "grace") -> None:
+        """`stop`: "grace" keeps the scheduler for GRACE_MS in case a screen comes back;
+        "now" stops it at once if nobody else watches; "switch" (the source changed)
+        also stops it as soon as the last of the other screens leaves."""
+        feed.screens.unsubscribe(queue)
+        feed.stop_when_unwatched |= stop == "switch"
+        if (feed.stop_when_unwatched or stop == "now") and not feed.screens.subscriber_count:
+            feed.stop_when_unwatched = False
+            feed.cancel(StopReason.SWITCHED)
 
     def resubscribe(self, user_id: int) -> None:
         """The user switched source: open screens reconnect (and get the other one)."""

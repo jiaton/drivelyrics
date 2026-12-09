@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Button } from "../../../components/ui/Button";
-import { CopyBox } from "../../../components/ui/CopyBox";
-import { TextField } from "../../../components/ui/TextField";
+import { Button, Group, Paper, Stack, Text, TextInput } from "@mantine/core";
+import { CopyValue } from "../../../components/shared/CopyValue";
+import { Section } from "../../../components/shared/Section";
 import { useI18n } from "../../../i18n";
-import { fill } from "../../../i18n/rich";
+import { fill, rich } from "../../../i18n/rich";
 import { feedApi } from "../api/feedApi";
 import type { FeedSettings } from "../types";
 
@@ -18,12 +18,16 @@ export function FeedWebhook({ settings, onChanged }: { settings: FeedSettings; o
   const run = (work: Promise<unknown>) => work.then(onChanged).catch((err: Error) => setNote(err.message));
 
   return (
-    <section className="feed-section">
-      <h2>{tf.webhookTitle}</h2>
-      <p className="feed-hint">{tf.webhookHint}</p>
-      {settings.webhook_paused ? <p className="feed-warning">{tf.webhookPaused}</p> : null}
-      <TextField label={tf.webhookUrl} value={url} placeholder="https://" onChange={(e) => setUrl(e.target.value)} />
-      <div className="feed-row" style={{ justifyContent: "flex-start" }}>
+    <Section title={tf.webhookTitle}>
+      {/* Which way things go, before anything else: people couldn't tell. */}
+      <Stack gap="2xs">
+        <Text>{rich(tf.webhookOut)}</Text>
+        <Text>{rich(tf.webhookIn)}</Text>
+      </Stack>
+      <Text c="dimmed">{tf.webhookWho}</Text>
+      {settings.webhook_paused ? <Text c="orange">{tf.webhookPaused}</Text> : null}
+      <TextInput label={tf.webhookUrl} value={url} placeholder="https://" onChange={(e) => setUrl(e.currentTarget.value)} />
+      <Group>
         <Button
           onClick={() => {
             setNote(null);
@@ -35,7 +39,7 @@ export function FeedWebhook({ settings, onChanged }: { settings: FeedSettings; o
         {settings.webhook_url ? (
           <>
             <Button
-              variant="secondary"
+              variant="default"
               onClick={() =>
                 feedApi
                   .testWebhook()
@@ -46,7 +50,8 @@ export function FeedWebhook({ settings, onChanged }: { settings: FeedSettings; o
               {tf.webhookTest}
             </Button>
             <Button
-              variant="ghost"
+              variant="subtle"
+              color="gray"
               onClick={() => {
                 if (window.confirm(tf.webhookRotateConfirm)) run(feedApi.rotateSecret().then((r) => setSecret(r.secret)));
               }}
@@ -54,7 +59,8 @@ export function FeedWebhook({ settings, onChanged }: { settings: FeedSettings; o
               {tf.webhookRotate}
             </Button>
             <Button
-              variant="ghost"
+              variant="subtle"
+              color="gray"
               onClick={() => {
                 setSecret(null);
                 setUrl("");
@@ -65,14 +71,20 @@ export function FeedWebhook({ settings, onChanged }: { settings: FeedSettings; o
             </Button>
           </>
         ) : null}
-      </div>
+      </Group>
       {secret ? (
-        <div className="feed-reveal">
-          <span>{tf.webhookSecret}</span>
-          <CopyBox value={secret} />
-        </div>
+        <Paper withBorder p="md" radius="md">
+          <Stack gap="xs">
+            <Text>{tf.webhookSecret}</Text>
+            <CopyValue value={secret} />
+          </Stack>
+        </Paper>
       ) : null}
-      {note ? <p className="feed-hint">{note}</p> : null}
-    </section>
+      {note ? (
+        <Text size="sm" c="dimmed">
+          {note}
+        </Text>
+      ) : null}
+    </Section>
   );
 }

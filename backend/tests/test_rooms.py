@@ -1,0 +1,346 @@
+import asyncio
+from uuid import uuid4
+
+import pytest
+from sqlmodel import Session, select
+
+from app.auth.service import create_session, user_for_dev_login
+from app.core.db import engine, init_db
+from app.core.nowplaying import RESUBSCRIBE, Broadcaster, NowPlaying
+from app.lyrics.models import LyricsText
+from app.rooms import admission, runtime, store, upstream
+from app.rooms.models import Room
+from app.rooms.routes import rooms
+from app.rooms.schemas import RoomFence, RoomPresentationUpdate, RoomStart
+from app.rooms.security import code_hash, verify
+from app.rooms.service import RoomService
+from app.rooms.store import Owner, now_ms
+from tests.conftest import sign_in
+
+BASE = "/api/rooms"
+ORIGIN = {"Origin": "http://testserver"}
+TAB = "owner-test-tab-0001"
+OTHER_TAB = "other-test-tab-0002"
+WAITING = {"mode": "waiting"}
+
+
+def bearer(grant):
+    return {"Authorization": f"Bearer {grant}"}
+
+
+def post(client, path, body):
+    return client.post(BASE + path, json=body, headers=ORIGIN)
+
+
+def fence(invite, sequence=1, tab=TAB):
+    return {"tab_id": tab, "generation": invite["room"]["lease"]["generation"], "sequence": sequence}
+
+
+def start(client, presentation=WAITING):
+    resp = post(client, "", {"tab_id": TAB, "presentation": presentation})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_session_scope_origin_fencing_rotation_and_guest_terminal(app_client):
+    host, guest, other, device = (app_client() for _ in range(4))
+    for client, email in [(host, "room-api@example.com"), (device, "room-api@example.com"), (other, "room-other@example.com")]:
+        sign_in(client, email)
+
+    assert host.post(BASE, json={"tab_id": TAB, "presentation": WAITING}).status_code == 403
+    invite = start(host)
+    room_id = invite["room"]["id"]
+    assert invite["room"]["alias"] is None
+    assert post(host, "", {"tab_id": TAB, "presentation": WAITING}).status_code == 409
+    assert other.get(BASE + "/current", params={"tab_id": TAB}).json() is None
+    assert device.get(BASE + "/current", params={"tab_id": TAB}).json()["lease"] is None
+    assert post(device, "/current/lease", {"tab_id": OTHER_TAB}).status_code == 409
+    assert post(device, "/current/rotate", fence(invite)).status_code == 409
+    assert post(host, "/current/qr", {"code": invite["code"]}).headers["Content-Type"] == "image/svg+xml"
+
+    code = invite["code"]
+    with Session(engine) as db:
+        row = db.get(Room, room_id)
+        assert row.invite_hash == code_hash(code) and code not in row.invite_hash
+    response = guest.post(BASE + "/join", json={"code": f" {code[:3].lower()}-{code[3:]} "})
+    assert response.headers["Cache-Control"] == "private, no-store"
+    grant = response.json()["grant"]
+    assert verify(grant).room_id == room_id
+    assert guest.get(BASE + "/time", headers=bearer(grant)).status_code == 200
+
+    rotated = post(host, "/current/rotate", fence(invite)).json()
+    assert rotated["room"]["code_version"] == 2
+    assert rotated["room"]["expires_at_ms"] == invite["room"]["expires_at_ms"]
+    assert post(host, "/current/rotate", fence(invite)).status_code == 409
+    assert guest.post(BASE + "/join", json={"code": code}).status_code == 404
+    refreshed = guest.post(BASE + "/join", json={}, headers=bearer(grant)).json()["grant"]
+    assert verify(refreshed).tab_id == verify(grant).tab_id
+    assert guest.request("DELETE", BASE + "/current", json=fence(invite, 2), headers=ORIGIN).status_code == 401
+
+    assert host.request("DELETE", BASE + "/current", json=fence(invite, 2), headers=ORIGIN).status_code == 204
+    assert guest.get(BASE + "/lyrics?revision=1", headers=bearer(grant)).status_code == 410
+    terminal = guest.get(BASE + "/stream", headers=bearer(grant))
+    assert terminal.status_code == 200
+    assert 'event: snapshot' in terminal.text and '"availability":"ended"' in terminal.text
+    assert guest.post(BASE + "/join", json={"code": rotated["code"]}).json() == {
+        "state": "ended", "grant": None, "expires_at_ms": None,
+    }
+
+
+def test_expired_lease_takeover_and_session_logout(app_client, monkeypatch):
+    host, replacement = app_client(), app_client()
+    for client in (host, replacement):
+        sign_in(client, "room-lease@example.com")
+    invite = start(host)
+    generation = fence(invite)["generation"]
+    clock = invite["room"]["lease"]["expires_at_ms"] + 1
+    monkeypatch.setattr(store, "now_ms", lambda: clock)
+    # The holding tab couldn't renew in time (a deploy): it may still renew, same generation.
+    renewed = post(host, "/current/lease", {"tab_id": TAB, "generation": generation})
+    assert renewed.status_code == 200 and renewed.json()["lease"]["generation"] == generation
+    assert post(host, "/current/rotate", fence(invite)).status_code == 200  # and write again
+    assert post(replacement, "/current/lease", {"tab_id": OTHER_TAB}).status_code == 409  # still held
+    clock = renewed.json()["lease"]["expires_at_ms"] + 1
+    taken = post(replacement, "/current/lease", {"tab_id": OTHER_TAB}).json()
+    assert taken["lease"]["generation"] == fence(invite)["generation"] + 1
+    assert taken["lease"]["sequence"] == 0
+    # Taken over: the old tab's renewal and writes are refused.
+    assert post(host, "/current/lease", {"tab_id": TAB, "generation": generation}).status_code == 409
+    assert post(host, "/current/rotate", fence(invite, 2)).status_code == 409
+    replacement.post("/api/auth/logout")
+    assert post(replacement, "/current/rotate", {"tab_id": OTHER_TAB, "generation": taken["lease"]["generation"], "sequence": 1}).status_code == 401
+
+
+def test_join_miss_budget_and_validation_does_not_echo_secret(app_client, monkeypatch):
+    client = app_client()
+    service = RoomService()
+    monkeypatch.setattr(rooms, "admission", service.admission)
+    for _ in range(10):
+        assert client.post(BASE + "/join", json={"code": "invalid"}).status_code == 404
+    resp = client.post(BASE + "/join", json={"code": "invalid"})
+    assert (resp.status_code, resp.headers["Retry-After"]) == (429, "600")
+    assert "private, no-store" == resp.headers["Cache-Control"]
+    resp = client.post(BASE + "/join", json={"grant": "sensitive-invalid-input"})
+    assert resp.status_code == 422 and "sensitive-invalid-input" not in resp.text
+
+
+def test_join_budgets_are_per_visitor_address(app_client, monkeypatch):
+    # Every request reaches the app from the nginx container; the visitor is Cf-Connecting-Ip.
+    client = app_client()
+    service = RoomService()
+    monkeypatch.setattr(rooms, "admission", service.admission)
+    first, second = {"cf-connecting-ip": "203.0.113.7"}, {"cf-connecting-ip": "198.51.100.9"}
+    for _ in range(10):
+        assert client.post(BASE + "/join", json={"code": "invalid"}, headers=first).status_code == 404
+    assert client.post(BASE + "/join", json={"code": "invalid"}, headers=first).status_code == 429
+    assert client.post(BASE + "/join", json={"code": "invalid"}, headers=second).status_code == 404
+
+
+async def test_global_miss_ceiling_refuses_only_addresses_that_missed(owner):
+    service = RoomService()
+    invite = await service.create(owner, model_start(WAITING))
+    gate = service.admission
+    for i in range(300):  # a campaign from many addresses fills the global ceiling
+        with pytest.raises(admission.UnknownCode):
+            gate.join(f"10.0.{i // 250}.{i % 250}", "ZZZZZZ")
+    with pytest.raises(admission.Throttled):
+        gate.join("10.0.0.1", "ZZZZZZ")  # one that missed: refused
+    assert gate.join("192.0.2.44", invite.code).state == "active"  # a new visitor still gets in
+
+
+async def test_ipv6_visitors_share_a_budget_per_64(owner):
+    service = RoomService()
+    gate = service.admission
+    for i in range(10):
+        with pytest.raises(admission.UnknownCode):
+            gate.join(f"2001:db8:1:2::{i + 1:x}", "ZZZZZZ")
+    with pytest.raises(admission.Throttled):
+        gate.join("2001:db8:1:2:ffff::9", "ZZZZZZ")
+    with pytest.raises(admission.UnknownCode):
+        gate.join("2001:db8:1:3::1", "ZZZZZZ")
+
+
+def test_host_clock_samples_are_throttled_before_the_session_lookup(app_client):
+    client = app_client()
+    sign_in(client, "room-time@example.com")
+    headers = {"cf-connecting-ip": "203.0.113.50"}
+    assert all(client.get(BASE + "/time", headers=headers).status_code == 200 for _ in range(30))
+    assert client.get(BASE + "/time", headers=headers).status_code == 429
+    anonymous = app_client()
+    assert anonymous.get(BASE + "/time", headers={"cf-connecting-ip": "203.0.113.51"}).status_code == 401
+
+
+@pytest.fixture
+def owner():
+    import hashlib
+
+    init_db()
+    with Session(engine) as db:
+        user = user_for_dev_login(db, f"room-test-{uuid4().hex}@example.com")
+        token = create_session(db, user.id, "dev")
+        return Owner(user.id, hashlib.sha256(token.encode()).hexdigest())
+
+
+def model_start(value):
+    return RoomStart.model_validate({"tab_id": TAB, "presentation": value})
+
+
+def search_value(mode="search"):
+    now = now_ms()
+    return {
+        "mode": mode, "track": {"id": "track:song", "title": "fixture", "artist": "fixture", "duration_ms": 120_000},
+        "lyrics": {"source": "lrclib", "song_id": "92346231"},
+        "anchor": {"at_ms": now, "playing": True, "position_ms": 1_000, "valid_until_ms": now + 120_000},
+    }
+
+
+@pytest.fixture
+def cached_lyrics(owner):
+    with Session(engine) as db:
+        if db.get(LyricsText, ("lrclib", "92346231")) is None:
+            db.add(LyricsText(
+                source="lrclib", song_id="92346231", lrc_text="[00:01.00]first\n[00:04.00]last",
+                tlyric_text="[00:01.00]first translation", fetched_at=0,
+            ))
+            db.commit()
+
+
+async def test_search_restoration_listen_volatile_and_live_offset(owner, cached_lyrics):
+    service = RoomService()
+    invite = await service.create(owner, model_start(search_value()))
+    room_id = invite.room.id
+    snap = service.runtime.rooms[room_id].snapshot
+    assert snap.anchor.valid_until_ms == snap.anchor.at_ms + 33_000
+    first_revision = snap.lyrics_revision
+    await service.runtime.stop()
+
+    restarted = RoomService()
+    grant = restarted.admission.join("fixture", invite.code).grant
+    _, row = restarted.admission.read(grant)
+    room = restarted.runtime.get(row)
+    guest = room.add_guest("guest", now_ms() + 10_000)
+    await room.resolve
+    from app.preferences.models import UserPreferences
+    with Session(engine) as db:
+        db.add(UserPreferences(user_id=owner.id, sync_offset_ms=500))
+        db.commit()
+    room.tick()
+    assert room.snapshot.host_offset_ms == 500
+    assert room.snapshot.anchor == snap.anchor
+    assert room.snapshot.lyrics_revision != first_revision
+    assert room.payload.translation_lines[0].text == "first translation"
+    await restarted.present(owner, RoomPresentationUpdate.model_validate({
+        **fence(invite.model_dump()), "presentation": search_value("listen"),
+    }))
+    assert room.snapshot.mode == "listen" and room.snapshot.anchor
+    assert not restarted.current(owner, TAB).needs_listen_anchor
+    assert restarted.store.get(room_id).search_anchor is None
+    room.remove_guest("guest", guest)
+    await restarted.runtime.stop()
+
+    after_restart = RoomService()
+    assert after_restart.current(owner, TAB).needs_listen_anchor
+    _, row = after_restart.admission.read(grant)
+    assert after_restart.runtime.get(row).snapshot.anchor is None
+    await after_restart.runtime.stop()
+
+
+async def test_one_upstream_per_host_replacement_switch_and_restart(owner, monkeypatch):
+    service = RoomService()
+    subscribed = []
+    released = []
+    buses = {"spotify": Broadcaster(), "feed": Broadcaster()}
+
+    def subscribe(user_id, source):
+        subscribed.append((user_id, source))
+        bus = buses[source]
+        queue = bus.subscribe()
+
+        def release(stop):
+            bus.unsubscribe(queue)
+            released.append((source, stop))
+
+        return queue, release
+
+    async def no_lyrics(*args):
+        return None
+
+    monkeypatch.setattr(upstream, "subscribe", subscribe)
+    monkeypatch.setattr(runtime.lyrics, "automatic", no_lyrics)
+    invite = await service.create(owner, model_start({"mode": "live", "source": "spotify"}))
+    grant = service.admission.join("fixture", invite.code).grant
+    assert subscribed == []
+    _, row = service.admission.read(grant)
+    room = service.runtime.get(row)
+    first = room.add_guest("tab-0", now_ms() + 30_000)
+    for i in range(1, 20):
+        room.add_guest(f"tab-{i}", now_ms() + 30_000)
+    assert subscribed == [(owner.id, "spotify")]
+    with pytest.raises(runtime.RoomFull):
+        room.add_guest("new-tab", now_ms() + 30_000)
+    replacement = room.add_guest("tab-0", now_ms() + 30_000)
+    room.remove_guest("tab-0", first)
+    assert room.guests["tab-0"] is replacement and room.snapshot.viewer_count == 20
+
+    buses["spotify"].publish(RESUBSCRIBE)
+    await asyncio.sleep(0)
+    assert released == [("spotify", "grace")]
+    # The real Spotify registry gives the next consumer a fresh broadcaster after RESUBSCRIBE.
+    buses["spotify"] = Broadcaster()
+    room.tick()
+    assert subscribed[-1] == (owner.id, "spotify") and len(subscribed) == 2
+    await service.present(owner, RoomPresentationUpdate.model_validate({
+        **fence(invite.model_dump()), "presentation": {"mode": "live", "source": "feed"},
+    }))
+    assert released[-1] == ("spotify", "switch") and subscribed[-1] == (owner.id, "feed")
+    buses["spotify"].publish(NowPlaying(True, "old", "old", "", None, 20_000, 0, now_ms() / 1000))
+    buses["feed"].publish(NowPlaying(True, "new", "new", "", None, 20_000, 0, now_ms() / 1000, source="feed"))
+    await asyncio.sleep(0)
+    assert room.snapshot.track.id == "new"
+    assert room.snapshot.epoch > invite.room.epoch
+    for tab, viewer in list(room.guests.items()):
+        room.remove_guest(tab, viewer)
+    assert released[-1] == ("feed", "now")
+    await service.runtime.stop()
+
+    before = len(subscribed)
+    restarted = RoomService()
+    _, row = restarted.admission.read(grant)
+    assert len(subscribed) == before
+    restored = restarted.runtime.get(row)
+    restored.add_guest("new", now_ms() + 30_000)
+    restored.add_guest("another", now_ms() + 30_000)
+    assert subscribed[before:] == [(owner.id, "feed")]
+    restarted.end(owner, RoomFence.model_validate(fence(invite.model_dump(), 2)))
+    assert released[-1] == ("feed", "now") and restored.snapshot.availability == "ended"
+
+
+async def test_grant_renewal_and_room_deadline(owner, monkeypatch):
+    service = RoomService()
+    invite = await service.create(owner, model_start(WAITING))
+    initial = service.admission.join("fixture", invite.code)
+    original = verify(initial.grant)
+    monkeypatch.setattr(admission, "now_ms", lambda: initial.expires_at_ms + 1)
+    with pytest.raises(admission.InvalidGrant):
+        service.admission.read(initial.grant)
+    refreshed = service.admission.refresh("fixture", initial.grant)
+    assert verify(refreshed.grant).tab_id == original.tab_id
+    monkeypatch.setattr(admission, "now_ms", lambda: invite.room.expires_at_ms)
+    assert service.admission.refresh("fixture", refreshed.grant).state == "ended"
+    assert service.admission.join("fixture", invite.code).state == "ended"
+    monkeypatch.setattr(store, "now_ms", lambda: invite.room.expires_at_ms)
+    service.store.sweep()
+    row = service.store.get(invite.room.id)
+    assert row.ended_at_ms == invite.room.expires_at_ms and row.search_anchor is None
+
+
+def test_account_deletion_removes_the_room(app_client):
+    host, guest = app_client(), app_client()
+    sign_in(host, "room-delete@example.com")
+    invite = start(host)
+    grant = guest.post(BASE + "/join", json={"code": invite["code"]}).json()["grant"]
+    assert host.delete("/api/account").status_code == 200
+    with Session(engine) as db:
+        assert db.get(Room, invite["room"]["id"]) is None
+    assert guest.post(BASE + "/join", json={"code": invite["code"]}).status_code == 404
+    assert guest.get(BASE + "/lyrics?revision=1", headers=bearer(grant)).status_code == 410

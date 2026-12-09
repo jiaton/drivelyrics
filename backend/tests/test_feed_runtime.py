@@ -178,3 +178,196 @@ async def test_scheduler_end_to_end(user_id, monkeypatch):
     assert kind == "stop"
     await asyncio.wait_for(feed.task, 3)
     assert feed.stopped == "unwatched"
+
+
+async def test_dispatch_budget_and_retry_pacing_survive_restart(user_id):
+    store = FeedStore()
+    store.update_settings(user_id, FeedSettingsUpdate(hourly_cap=1))
+    clock = Clock()
+    feed = make_feed(user_id, clock)
+    feed.attach_receiver()
+    await feed._fetch("opened", over_budget=False)
+    month = month_of(clock.at / 1000)
+
+    restarted = make_feed(user_id, clock)
+    queue = restarted.attach_receiver()
+    assert restarted.hour_left() == 0 and store.fetches(user_id, month) == 1
+    assert restarted._last_fetch_ms == clock.at
+    restarted.subscribe_screen()
+    restarted.start()
+    await asyncio.sleep(0)
+    assert queue.empty() and restarted.next_fetch(clock.at) == (schedule.FIRST_RETRY_MS, "retry")
+    restarted.task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await restarted.task
+    clock.at += schedule.FIRST_RETRY_MS
+    await restarted._fetch("retry", over_budget=False)
+    assert queue.empty() and restarted.blocked == "hourly"
+    assert store.fetches(user_id, month) == 1
+
+
+async def test_interrupted_dispatch_conservatively_keeps_reservation(user_id):
+    class InterruptedSender(FakeSender):
+        def __init__(self):
+            super().__init__()
+            self.started = asyncio.Event()
+
+        async def deliver(self, url, secret, body, event_type):
+            self.started.set()
+            await asyncio.Future()
+
+    store = FeedStore()
+    store.update_settings(user_id, FeedSettingsUpdate(hourly_cap=1, monthly_budget=1))
+    store.set_webhook(user_id, "https://hook.example.com/x")
+    clock = Clock()
+    sender = InterruptedSender()
+    feed = make_feed(user_id, clock, sender)
+    task = asyncio.create_task(feed._fetch("opened", over_budget=False))
+    await asyncio.wait_for(sender.started.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    month = month_of(clock.at / 1000)
+    assert store.fetches(user_id, month) == 1
+    clock.at += 3_600_000
+    restarted = make_feed(user_id, clock, sender)
+    queue = restarted.attach_receiver()
+    await restarted._fetch("retry", over_budget=False)
+    assert queue.empty() and restarted.blocked == "monthly"
+
+
+async def test_room_and_account_subscriptions_share_feed_budget(user_id):
+    from app.feed.service import FeedRegistry
+
+    store = FeedStore()
+    store.update_settings(user_id, FeedSettingsUpdate(hourly_cap=1))
+    registry = FeedRegistry(store, FakeSender())
+    feed = registry.feed(user_id)
+    receiver = feed.attach_receiver()
+    account_feed, screen = registry.subscribe_screen(user_id)
+    room_feed, room = registry.subscribe_screen(user_id)
+    assert account_feed is room_feed is feed
+    event, _ = await asyncio.wait_for(receiver.get(), 2)
+    assert event == "fetch" and receiver.empty()
+    assert feed.hour_left() == 0
+    registry.unsubscribe_screen(feed, room, stop="switch")
+    assert feed.running and feed.screens.subscriber_count == 1
+    registry.unsubscribe_screen(feed, screen)
+    assert not feed.running and feed.screens.subscriber_count == 0
+    with pytest.raises(asyncio.CancelledError):
+        await feed.task
+    assert feed.stopped == "switched"
+
+
+async def test_room_guests_coming_and_going_cost_few_fetches(user_id):
+    """A scheduler started for a room's guests (no screen of the user's open) asks for an
+    "opened" fetch at most once per ROOM_OPEN_GAP_MS, and the last guest stops it at once."""
+    from app.feed.service import ROOM_OPEN_GAP_MS, FeedRegistry
+
+    store = FeedStore()
+    clock = Clock()
+    registry = FeedRegistry(store, FakeSender())
+    feed = registry.feed(user_id)
+    feed._clock = clock
+    receiver = feed.attach_receiver()
+
+    async def cycle():
+        _, queue = registry.subscribe_screen(user_id, room=True)
+        await asyncio.sleep(0.01)
+        registry.unsubscribe_screen(feed, queue, stop="now")
+        assert not feed.running
+        with pytest.raises(asyncio.CancelledError):
+            await feed.task
+
+    fetches = 0
+    for _ in range(60):  # a guest joins and leaves every minute for an hour
+        await cycle()
+        while not receiver.empty():
+            event, _ = receiver.get_nowait()
+            fetches += event == "fetch"
+        clock.at += 60_000
+    assert fetches == 60 * 60_000 // ROOM_OPEN_GAP_MS
+
+
+async def test_room_guests_fetch_nothing_right_after_a_fetch(user_id):
+    from app.feed.service import FeedRegistry
+
+    clock = Clock()
+    registry = FeedRegistry(FeedStore(), FakeSender())
+    feed = registry.feed(user_id)
+    feed._clock = clock
+    receiver = feed.attach_receiver()
+    await feed._fetch("refresh", over_budget=False)
+    receiver.get_nowait()
+    clock.at += 9 * 60_000
+    _, queue = registry.subscribe_screen(user_id, room=True)
+    await asyncio.sleep(0.01)
+    assert receiver.empty() and feed.running
+    registry.unsubscribe_screen(feed, queue, stop="now")
+    with pytest.raises(asyncio.CancelledError):
+        await feed.task
+    assert receiver.get_nowait()[0] == "stop" and receiver.empty()
+    # The user's own screen still fetches on open, as before.
+    clock.at += schedule.FIRST_RETRY_MS
+    _, own = registry.subscribe_screen(user_id)
+    event, _ = await asyncio.wait_for(receiver.get(), 2)
+    assert event == "fetch"
+    registry.unsubscribe_screen(feed, own, stop="now")
+    with pytest.raises(asyncio.CancelledError):
+        await feed.task
+
+
+async def test_a_quiet_room_start_keeps_not_responding_on_the_status_page(user_id):
+    """Guests starting the scheduler drop the retry chain, not what /feed shows."""
+    from app.feed.service import FeedRegistry, feed_status
+
+    clock = Clock()
+    registry = FeedRegistry(FeedStore(), FakeSender())
+    feed = registry.feed(user_id)
+    feed._clock = clock
+    receiver = feed.attach_receiver()
+    await feed._fetch("refresh", over_budget=False)  # nobody answers it
+    receiver.get_nowait()
+    clock.at += 60_000
+    _, room = registry.subscribe_screen(user_id, room=True)
+    await asyncio.sleep(0.01)
+    assert receiver.empty()  # no fetch for opening, no retry
+    assert feed.not_responding and feed_status(feed, registry.store).not_responding
+    assert feed.next_fetch(clock.at) == (None, None)
+
+    # The user's own screen joining gets its fetch after all: one, the missed one's retry.
+    _, own = registry.subscribe_screen(user_id)
+    event, body = await asyncio.wait_for(receiver.get(), 2)
+    assert event == "fetch" and '"retry"' in body
+    clock.at += schedule.MIN_GAP_MS
+    feed._wake.set()
+    await asyncio.sleep(0.01)
+    assert receiver.empty()
+    for queue in (room, own):
+        registry.unsubscribe_screen(feed, queue, stop="now")
+    with pytest.raises(asyncio.CancelledError):
+        await feed.task
+
+
+async def test_the_users_screen_joining_a_quiet_scheduler_fetches_once(user_id):
+    from app.feed.service import FeedRegistry
+
+    clock = Clock()
+    registry = FeedRegistry(FeedStore(), FakeSender())
+    feed = registry.feed(user_id)
+    feed._clock = clock
+    receiver = feed.attach_receiver()
+    await feed._fetch("refresh", over_budget=False)
+    receiver.get_nowait()
+    feed.on_push(FeedPush(playing=False, title="t"))  # answered
+    clock.at += 60_000
+    _, room = registry.subscribe_screen(user_id, room=True)
+    await asyncio.sleep(0.01)
+    assert receiver.empty() and not feed.not_responding
+    _, own = registry.subscribe_screen(user_id)
+    event, body = await asyncio.wait_for(receiver.get(), 2)
+    assert event == "fetch" and '"opened"' in body
+    for queue in (room, own):
+        registry.unsubscribe_screen(feed, queue, stop="now")
+    with pytest.raises(asyncio.CancelledError):
+        await feed.task

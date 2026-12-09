@@ -32,14 +32,18 @@ class Window:
         self._max_keys = max_keys
         self._events: dict[Hashable, list[float]] = {}
 
-    def full(self, key: Hashable) -> bool:
+    def count(self, key: Hashable) -> int:
+        """Events for `key` still within the window."""
         now = time.monotonic()
         recent = [at for at in self._events.get(key, []) if now - at < self._seconds]
         if recent:
             self._events[key] = recent
         else:
             self._events.pop(key, None)
-        return len(recent) >= self._limit
+        return len(recent)
+
+    def full(self, key: Hashable) -> bool:
+        return self.count(key) >= self._limit
 
     def add(self, key: Hashable) -> None:
         if key not in self._events and len(self._events) >= self._max_keys:

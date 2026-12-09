@@ -2270,6 +2270,412 @@
         }
       }
     },
+    "/api/rooms": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Create Room",
+        "operationId": "create_room_api_rooms_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomInvite"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/current": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Current Room",
+        "operationId": "current_room_api_rooms_current_get",
+        "parameters": [
+          {
+            "name": "tab_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{16,80}$",
+              "title": "Tab Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RoomHostStatus"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Current Room Api Rooms Current Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "End Room",
+        "operationId": "end_room_api_rooms_current_delete",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomFence"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/current/lease": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Lease Room",
+        "operationId": "lease_room_api_rooms_current_lease_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomLeaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomHostStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/current/presentation": {
+      "patch": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Present Room",
+        "operationId": "present_room_api_rooms_current_presentation_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomPresentationUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomHostStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/current/rotate": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Rotate Room",
+        "operationId": "rotate_room_api_rooms_current_rotate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomFence"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomInvite"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/current/qr": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Room Qr",
+        "operationId": "room_qr_api_rooms_current_qr_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/svg+xml": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/join": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Join Room",
+        "operationId": "join_room_api_rooms_join_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomJoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomJoin"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/time": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Room Time",
+        "operationId": "room_time_api_rooms_time_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomTime"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/lyrics": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Room Lyrics",
+        "operationId": "room_lyrics_api_rooms_lyrics_get",
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/stream": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Room Stream",
+        "operationId": "room_stream_api_rooms_stream_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {}
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -2371,6 +2777,10 @@
           "selected": {
             "type": "boolean",
             "title": "Selected"
+          },
+          "synced": {
+            "type": "boolean",
+            "title": "Synced"
           }
         },
         "type": "object",
@@ -2382,7 +2792,8 @@
           "album",
           "duration_ms",
           "score",
-          "selected"
+          "selected",
+          "synced"
         ],
         "title": "CandidateSchema"
       },
@@ -2498,6 +2909,11 @@
       },
       "DeliveryResult": {
         "properties": {
+          "uncertain": {
+            "type": "boolean",
+            "title": "Uncertain",
+            "default": false
+          },
           "ok": {
             "type": "boolean",
             "title": "Ok"
@@ -3314,6 +3730,10 @@
             },
             "type": "array",
             "title": "Romanization Lines"
+          },
+          "synced": {
+            "type": "boolean",
+            "title": "Synced"
           }
         },
         "type": "object",
@@ -3324,7 +3744,8 @@
           "song_id",
           "manual",
           "cantonese",
-          "romanization_lines"
+          "romanization_lines",
+          "synced"
         ],
         "title": "LyricsResponse"
       },
@@ -3821,6 +4242,611 @@
         "type": "object",
         "title": "RefreshRequest"
       },
+      "RoomAnchor": {
+        "properties": {
+          "position_ms": {
+            "type": "integer",
+            "maximum": 86400000.0,
+            "minimum": 0.0,
+            "title": "Position Ms"
+          },
+          "at_ms": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "At Ms"
+          },
+          "playing": {
+            "type": "boolean",
+            "title": "Playing"
+          },
+          "valid_until_ms": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Valid Until Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "position_ms",
+          "at_ms",
+          "playing",
+          "valid_until_ms"
+        ],
+        "title": "RoomAnchor"
+      },
+      "RoomCode": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "RoomCode"
+      },
+      "RoomFence": {
+        "properties": {
+          "tab_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,80}$",
+            "title": "Tab Id"
+          },
+          "generation": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Generation"
+          },
+          "sequence": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Sequence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tab_id",
+          "generation",
+          "sequence"
+        ],
+        "title": "RoomFence"
+      },
+      "RoomHostStatus": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "expires_at_ms": {
+            "type": "integer",
+            "title": "Expires At Ms"
+          },
+          "viewer_count": {
+            "type": "integer",
+            "title": "Viewer Count"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "search",
+              "listen",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "epoch": {
+            "type": "integer",
+            "title": "Epoch"
+          },
+          "code_version": {
+            "type": "integer",
+            "title": "Code Version"
+          },
+          "lease": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoomLease"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_resume": {
+            "type": "boolean",
+            "title": "Can Resume"
+          },
+          "needs_listen_anchor": {
+            "type": "boolean",
+            "title": "Needs Listen Anchor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "alias",
+          "expires_at_ms",
+          "viewer_count",
+          "mode",
+          "epoch",
+          "code_version",
+          "lease",
+          "can_resume",
+          "needs_listen_anchor"
+        ],
+        "title": "RoomHostStatus"
+      },
+      "RoomInvite": {
+        "properties": {
+          "room": {
+            "$ref": "#/components/schemas/RoomHostStatus"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "room",
+          "code"
+        ],
+        "title": "RoomInvite"
+      },
+      "RoomJoin": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "ended"
+            ],
+            "title": "State"
+          },
+          "grant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grant"
+          },
+          "expires_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "grant",
+          "expires_at_ms"
+        ],
+        "title": "RoomJoin"
+      },
+      "RoomJoinRequest": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RoomJoinRequest"
+      },
+      "RoomLease": {
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "title": "Generation"
+          },
+          "sequence": {
+            "type": "integer",
+            "title": "Sequence"
+          },
+          "expires_at_ms": {
+            "type": "integer",
+            "title": "Expires At Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generation",
+          "sequence",
+          "expires_at_ms"
+        ],
+        "title": "RoomLease"
+      },
+      "RoomLeaseRequest": {
+        "properties": {
+          "tab_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,80}$",
+            "title": "Tab Id"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tab_id"
+        ],
+        "title": "RoomLeaseRequest"
+      },
+      "RoomListen": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "listen",
+            "title": "Mode"
+          },
+          "track": {
+            "$ref": "#/components/schemas/RoomTrack"
+          },
+          "anchor": {
+            "$ref": "#/components/schemas/RoomAnchor"
+          },
+          "lyrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoomLyricsIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "track",
+          "anchor",
+          "lyrics"
+        ],
+        "title": "RoomListen"
+      },
+      "RoomLive": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "live",
+            "title": "Mode"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "spotify",
+              "feed"
+            ],
+            "title": "Source"
+          },
+          "lyrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoomLiveLyrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "source"
+        ],
+        "title": "RoomLive"
+      },
+      "RoomLiveLyrics": {
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Track Id"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoomLyricsIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "track_id",
+          "identity"
+        ],
+        "title": "RoomLiveLyrics"
+      },
+      "RoomLyricsIdentity": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "netease",
+              "lrclib"
+            ],
+            "title": "Source"
+          },
+          "song_id": {
+            "type": "string",
+            "pattern": "^[0-9]{1,20}$",
+            "title": "Song Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "song_id"
+        ],
+        "title": "RoomLyricsIdentity"
+      },
+      "RoomPresentationUpdate": {
+        "properties": {
+          "tab_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,80}$",
+            "title": "Tab Id"
+          },
+          "generation": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Generation"
+          },
+          "sequence": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Sequence"
+          },
+          "presentation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomWaiting"
+              },
+              {
+                "$ref": "#/components/schemas/RoomLive"
+              },
+              {
+                "$ref": "#/components/schemas/RoomSearch"
+              },
+              {
+                "$ref": "#/components/schemas/RoomListen"
+              }
+            ],
+            "title": "Presentation",
+            "discriminator": {
+              "propertyName": "mode",
+              "mapping": {
+                "listen": "#/components/schemas/RoomListen",
+                "live": "#/components/schemas/RoomLive",
+                "search": "#/components/schemas/RoomSearch",
+                "waiting": "#/components/schemas/RoomWaiting"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": [
+          "tab_id",
+          "generation",
+          "sequence",
+          "presentation"
+        ],
+        "title": "RoomPresentationUpdate"
+      },
+      "RoomSearch": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "search",
+            "title": "Mode"
+          },
+          "track": {
+            "$ref": "#/components/schemas/RoomTrack"
+          },
+          "anchor": {
+            "$ref": "#/components/schemas/RoomAnchor"
+          },
+          "lyrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoomLyricsIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "track",
+          "anchor",
+          "lyrics"
+        ],
+        "title": "RoomSearch"
+      },
+      "RoomStart": {
+        "properties": {
+          "tab_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,80}$",
+            "title": "Tab Id"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 48
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "presentation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomWaiting"
+              },
+              {
+                "$ref": "#/components/schemas/RoomLive"
+              },
+              {
+                "$ref": "#/components/schemas/RoomSearch"
+              },
+              {
+                "$ref": "#/components/schemas/RoomListen"
+              }
+            ],
+            "title": "Presentation",
+            "discriminator": {
+              "propertyName": "mode",
+              "mapping": {
+                "listen": "#/components/schemas/RoomListen",
+                "live": "#/components/schemas/RoomLive",
+                "search": "#/components/schemas/RoomSearch",
+                "waiting": "#/components/schemas/RoomWaiting"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": [
+          "tab_id",
+          "presentation"
+        ],
+        "title": "RoomStart"
+      },
+      "RoomTime": {
+        "properties": {
+          "now_ms": {
+            "type": "integer",
+            "title": "Now Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "now_ms"
+        ],
+        "title": "RoomTime"
+      },
+      "RoomTrack": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "artist": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Artist"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 86400000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "artist",
+          "duration_ms"
+        ],
+        "title": "RoomTrack"
+      },
+      "RoomWaiting": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "waiting",
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "RoomWaiting"
+      },
       "SearchHit": {
         "properties": {
           "source": {
@@ -3863,6 +4889,10 @@
               }
             ],
             "title": "Duration Ms"
+          },
+          "synced": {
+            "type": "boolean",
+            "title": "Synced"
           }
         },
         "type": "object",
@@ -3872,7 +4902,8 @@
           "name",
           "artists",
           "album",
-          "duration_ms"
+          "duration_ms",
+          "synced"
         ],
         "title": "SearchHit"
       },
@@ -4517,6 +5548,41 @@
             ],
             "default": null,
             "title": "Notice"
+          },
+          "next_fetch_in_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Fetch In Ms"
+          },
+          "next_fetch_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "opened",
+                  "track_ending",
+                  "skip_check",
+                  "paused_check",
+                  "refresh",
+                  "retry",
+                  "hourly",
+                  "monthly",
+                  "paused"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Fetch Reason"
           }
         },
         "required": [
@@ -4639,6 +5705,102 @@
           }
         ],
         "title": "FeedEvent"
+      },
+      "RoomSnapshot": {
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "waiting",
+              "search",
+              "listen",
+              "live"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoomAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "track": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoomTrack"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lyrics_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lyrics Revision"
+          },
+          "viewer_count": {
+            "title": "Viewer Count",
+            "type": "integer"
+          },
+          "availability": {
+            "enum": [
+              "ready",
+              "waiting",
+              "stale",
+              "ended"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "host_offset_ms": {
+            "title": "Host Offset Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "epoch",
+          "mode",
+          "anchor",
+          "track",
+          "lyrics_revision",
+          "viewer_count",
+          "availability",
+          "alias",
+          "host_offset_ms"
+        ],
+        "title": "RoomSnapshot",
+        "type": "object"
       }
     }
   }

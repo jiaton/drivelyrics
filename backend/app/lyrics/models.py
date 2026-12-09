@@ -20,11 +20,14 @@ class TrackMatch(SQLModel, table=True):
 
 
 class LyricsText(SQLModel, table=True):
-    """LRC text per provider song, fetched once. Static, so never invalidated."""
+    """Lyrics text per provider song, fetched once. Static, so never invalidated."""
 
     source: str = Field(primary_key=True)
     song_id: str = Field(primary_key=True)
-    lrc_text: str  # "" = the provider has no synced lyrics for it
+    lrc_text: str  # timed LRC, or plain text when not `synced`; "" = the provider has no lyrics for it
+    # Timed (lrc_parser.is_synced). Automatic matching only ever shows synced lyrics;
+    # plain ones are shown when someone picks them by hand (or opens them in search).
+    synced: bool = Field(default=True, sa_column_kwargs={"server_default": "1"})
     tlyric_text: str = Field(default="")  # translation LRC, "" if none
     # The provider ships a romanization of these lyrics (NetEase `romalrc`) — for
     # Han-script lyrics that means Cantonese (see jyutping.py). None = fetched before

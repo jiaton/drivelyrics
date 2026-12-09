@@ -32,4 +32,4 @@ def get_session():
 
 @event.listens_for(engine, "begin")
 def _sqlite_begin(conn):
-    conn.exec_driver_sql("BEGIN")
+    conn.exec_driver_sql("BEGIN IMMEDIATE" if conn.get_execution_options().get("sqlite_immediate") else "BEGIN")

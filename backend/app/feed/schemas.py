@@ -179,6 +179,7 @@ class WebhookSaved(BaseModel):
 
 
 class DeliveryResult(BaseModel):
+    uncertain: bool = False
     ok: bool
     detail: str
 

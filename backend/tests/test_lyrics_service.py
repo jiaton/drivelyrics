@@ -7,7 +7,7 @@ from app.lyrics.matching import Candidate
 from app.lyrics.models import LyricsText, TrackMatch
 from app.lyrics.ports import RawLyric
 from app.lyrics.order import reader_order, source_order
-from app.lyrics.service import MATCH_VERSION, LyricsService, NoSyncedLyrics, TrackInfo
+from app.lyrics.service import MATCH_VERSION, LyricsService, NoLyrics, TrackInfo
 
 
 class FakeSource:
@@ -139,16 +139,75 @@ async def test_manual_pick_is_shared_and_survives_rematching(db):
     assert (again.source, again.song_id, again.manual) == ("lrclib", "other-id", True)
 
 
-async def test_pick_without_synced_lyrics_is_refused(db):
+async def test_pick_without_any_lyrics_is_refused(db):
     service = LyricsService([FakeSource("netease", lrc=None)])
-    with pytest.raises(NoSyncedLyrics):
+    with pytest.raises(NoLyrics):
         await service.choose(db, SONG, "netease", "x", user_id=7)
+
+
+PLAIN = "作词 : Someone\nFirst invented line\nSecond invented line\n\n\nThird invented line\n"
+PLAIN_LINES = [{"t": 0, "text": "First invented line"}, {"t": 1, "text": "Second invented line"}, {"t": 2, "text": ""}, {"t": 3, "text": "Third invented line"}]
+
+
+async def test_automatic_matching_falls_through_untimed_lyrics(db):
+    netease = FakeSource("netease", lrc=PLAIN)
+    lrclib = FakeSource("lrclib")
+    result = await LyricsService([netease, lrclib]).get_lyrics(db, SONG, NETEASE_FIRST)
+    assert (result.source, result.synced) == ("lrclib", True)
+    assert db.get(LyricsText, ("netease", "s1")).synced is False
+
+
+async def test_automatic_matching_shows_nothing_rather_than_untimed_lyrics(db):
+    result = await LyricsService([FakeSource("netease", lrc="[00:00.00]one\n[00:00.00]two")]).get_lyrics(db, SONG, NETEASE_FIRST)
+    assert result.lines == [] and result.source == ""
+
+
+async def test_automatic_matching_skips_hits_known_to_be_untimed(db):
+    lrclib = FakeSource("lrclib", hits=[
+        Candidate("plain", "Song", ["Artist"], 200_000, source="lrclib", synced=False),
+        Candidate("timed", "Song", ["Artist"], 199_000, source="lrclib", synced=True),
+    ])
+    result = await LyricsService([lrclib]).get_lyrics(db, SONG, LRCLIB_FIRST)
+    assert result.song_id == "timed"
+    assert lrclib.fetch_calls == ["timed"]
+
+
+async def test_a_hand_picked_untimed_song_is_stored_and_shown_to_everyone(db):
+    netease = FakeSource("netease", lrc=PLAIN, tlyric="[00:00.00]译文")
+    service = LyricsService([netease, FakeSource("lrclib", hits=[])])
+    assert (await service.get_lyrics(db, SONG, NETEASE_FIRST)).lines == []
+
+    picked = await service.choose(db, SONG, "netease", "s1", user_id=7)
+    assert (picked.synced, picked.manual, picked.lines) == (False, True, PLAIN_LINES)
+    assert picked.translation_lines == []  # can't be matched by time
+    row = db.get(TrackMatch, ("track-1", "netease"))
+    assert row.manual and row.source_song_id == "s1" and row.chosen_by == 7
+
+    other = await service.get_lyrics(db, SONG, order_for(db, 8, "netease"))
+    assert (other.source, other.song_id, other.synced, other.lines) == ("netease", "s1", False, PLAIN_LINES)
+
+
+async def test_untimed_cantonese_lyrics_get_jyutping_keyed_by_line(db):
+    netease = RomanizingSource("netease", romanized=True)
+    netease.lrc = "攔路雨偏似雪花\nOh"
+    result = await LyricsService([netease]).song(db, "netease", "5")
+    assert not result.synced and result.cantonese
+    assert result.romanization_lines == [{"t": 0, "text": "laan4 lou6 jyu5 pin1 ci5 syut3 faa1"}]
+
+
+async def test_candidates_include_untimed_ones_marked(db):
+    lrclib = FakeSource("lrclib", hits=[Candidate("p", "Song", ["Artist"], 200_000, source="lrclib", synced=False)])
+    netease = FakeSource("netease", lrc=PLAIN)
+    service = LyricsService([netease, lrclib])
+    await service.song(db, "netease", "s1")  # opened once: its timing is now known
+    found = {(c.candidate.source, c.candidate.song_id): c.candidate.synced for c in await service.candidates(db, SONG)}
+    assert found == {("lrclib", "p"): False, ("netease", "s1"): False}
 
 
 async def test_candidates_merge_sources_best_first(db):
     netease = FakeSource("netease", hits=[Candidate("n1", "Song (伴奏)", ["Artist"], 200_000, source="netease")])
     lrclib = FakeSource("lrclib", hits=[Candidate("l1", "Song", ["Artist"], 200_000, source="lrclib")])
-    found = await LyricsService([netease, lrclib]).candidates(SONG)
+    found = await LyricsService([netease, lrclib]).candidates(db, SONG)
     assert [(c.candidate.source, c.candidate.song_id) for c in found] == [("lrclib", "l1"), ("netease", "n1")]
 
 
@@ -306,9 +365,9 @@ async def test_search_lists_sources_in_order_and_skips_a_failing_one(db):
     netease = FakeSource("netease", hits=[Candidate("n1", "A", ["X"], None, source="netease")])
     lrclib = FakeSource("lrclib", hits=[Candidate("l1", "A", ["X"], None, source="lrclib")])
     service = LyricsService([netease, lrclib])
-    assert [h.song_id for h in await service.search("A", LRCLIB_FIRST)] == ["l1", "n1"]
+    assert [h.song_id for h in await service.search(db, "A", LRCLIB_FIRST)] == ["l1", "n1"]
     lrclib.fail = True
-    assert [h.song_id for h in await service.search("A", LRCLIB_FIRST)] == ["n1"]
+    assert [h.song_id for h in await service.search(db, "A", LRCLIB_FIRST)] == ["n1"]
 
 
 async def test_song_lyrics_from_search_touch_no_track(db):
@@ -319,6 +378,12 @@ async def test_song_lyrics_from_search_touch_no_track(db):
     assert db.exec(select(TrackMatch)).all() == []
 
 
-async def test_song_without_synced_lyrics_is_refused(db):
-    with pytest.raises(NoSyncedLyrics):
+async def test_song_without_any_lyrics_is_refused(db):
+    with pytest.raises(NoLyrics):
         await LyricsService([FakeSource("netease", lrc="")]).song(db, "netease", "1")
+
+
+async def test_song_with_untimed_lyrics_is_returned_plain(db):
+    result = await LyricsService([FakeSource("netease", lrc=PLAIN)]).song(db, "netease", "1")
+    assert (result.synced, result.lines, result.source) == (False, PLAIN_LINES, "netease")
+

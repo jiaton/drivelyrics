@@ -1,21 +1,26 @@
-import { useState } from "react";
-import { Button } from "../../../components/ui/Button";
-import { Page } from "../../../components/ui/Page";
-import { TextField } from "../../../components/ui/TextField";
-import { CopyBox } from "../../../components/ui/CopyBox";
+import { useState, type ReactNode } from "react";
+import { Anchor, Button, Group, List, Paper, PasswordInput, Stack, Text, TextInput, ThemeIcon, Title } from "@mantine/core";
+import { IconBrandSpotify } from "@tabler/icons-react";
+import { CopyValue } from "../../../components/shared/CopyValue";
+import { LanguageChoice } from "../../../components/shared/LanguageChoice";
+import { PageShell } from "../../../components/shared/PageShell";
 import type { SpotifyStatus } from "../types";
 import { useI18n } from "../../../i18n";
 import { rich } from "../../../i18n/rich";
 import { signOut } from "../../auth/api/useMe";
 import type { User } from "../../auth/types";
-import { LanguageSwitch } from "../../landing/components/LanguageSwitch";
 
-function Step({ n, children }: { n: number; children: React.ReactNode }) {
+function Step({ n, children }: { n: number; children: ReactNode }) {
   return (
-    <li style={{ display: "flex", gap: "0.75rem", lineHeight: 1.55 }}>
-      <span style={{ color: "var(--color-accent)", fontWeight: 600, minWidth: "1.2rem" }}>{n}.</span>
-      <div style={{ flex: 1 }}>{children}</div>
-    </li>
+    <List.Item
+      icon={
+        <ThemeIcon size="md" radius="xl">
+          {n}
+        </ThemeIcon>
+      }
+    >
+      <Stack gap="xs">{children}</Stack>
+    </List.Item>
   );
 }
 
@@ -36,7 +41,7 @@ export function SpotifySetup({
   status: SpotifyStatus;
   saveApp: (clientId: string, clientSecret: string) => Promise<void>;
   removeApp: () => Promise<void>;
-  onDone?: () => void;
+  onDone: () => void;
   onUseFeed?: () => void;
 }) {
   const { t } = useI18n();
@@ -58,82 +63,93 @@ export function SpotifySetup({
   };
 
   return (
-    <Page width={680}>
-      {/* A new user lands here before anything else exists: the way out has to be here too. */}
-      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: "1rem", flexWrap: "wrap", color: "var(--color-fg-dim)", fontSize: "0.9rem" }}>
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-          {t.app.settings.signedInAs} <span style={{ color: "var(--color-fg)" }}>{user.email}</span>
-        </span>
-        <LanguageSwitch />
+    <PageShell size="sm">
+      <Group justify="flex-end" gap="md">
+        <Text size="sm" c="dimmed" truncate>
+          {t.app.settings.signedInAs}{" "}
+          <Text span c="bright">
+            {user.email}
+          </Text>
+        </Text>
+        <LanguageChoice size="xs" />
         <Button
-          variant="ghost"
-          style={{ padding: "0.4rem 0.8rem", fontSize: "0.9rem" }}
+          variant="subtle"
+          color="gray"
+          size="xs"
           onClick={() => {
             if (window.confirm(t.app.settings.signOutConfirm)) signOut();
           }}
         >
           {t.app.settings.signOut}
         </Button>
-      </div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 style={{ margin: 0 }}>{ts.title}</h1>
-        {onDone ? (
-          <Button variant="ghost" onClick={onDone}>
-            {ts.backToLyrics}
-          </Button>
-        ) : null}
-      </div>
-      {ts.results[result] ? <p style={{ margin: 0, color: "var(--color-error)" }}>{ts.results[result]}</p> : null}
-      <p style={{ margin: 0, color: "var(--color-fg-dim)", lineHeight: 1.55 }}>{ts.intro}</p>
+      </Group>
+      <Group justify="space-between">
+        <Title order={2}>{ts.title}</Title>
+        <Button variant="subtle" color="gray" onClick={onDone}>
+          {ts.backToLyrics}
+        </Button>
+      </Group>
+      {ts.results[result] ? <Text c="red">{ts.results[result]}</Text> : null}
+      <Text c="dimmed">{ts.intro}</Text>
       {onUseFeed ? (
-        <div style={{ border: "1px solid rgba(255,255,255,0.12)", borderRadius: 12, padding: "0.9rem 1.1rem", display: "flex", flexDirection: "column", gap: "0.6rem", alignItems: "flex-start" }}>
-          <span style={{ color: "var(--color-fg-dim)", lineHeight: 1.55 }}>{rich(ts.orFeed)}</span>
-          <Button variant="secondary" onClick={onUseFeed}>
-            {ts.setUpFeed}
-          </Button>
-        </div>
+        <Paper withBorder p="md" radius="md">
+          <Stack gap="sm" align="flex-start">
+            <Text c="dimmed">{rich(ts.orFeed)}</Text>
+            <Button variant="default" onClick={onUseFeed}>
+              {ts.setUpFeed}
+            </Button>
+          </Stack>
+        </Paper>
       ) : null}
 
-      <ol style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: "1rem" }}>
+      <List spacing="lg" center={false}>
         <Step n={1}>
-          {rich(ts.step1, {
-            link: (
-              <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer" style={{ color: "var(--color-fg)" }}>
-                developer.spotify.com/dashboard
-              </a>
-            ),
-          })}
+          <Text>
+            {rich(ts.step1, {
+              link: (
+                <Anchor href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">
+                  developer.spotify.com/dashboard
+                </Anchor>
+              ),
+            })}
+          </Text>
         </Step>
         <Step n={2}>
-          {rich(ts.step2)}
-          <CopyBox value={status.redirect_uri} />
-          {rich(ts.step2b)}
+          <Text>{rich(ts.step2)}</Text>
+          <CopyValue value={status.redirect_uri} />
+          <Text>{rich(ts.step2b)}</Text>
         </Step>
-        <Step n={3}>{rich(ts.step3)}</Step>
-      </ol>
+        <Step n={3}>
+          <Text>{rich(ts.step3)}</Text>
+        </Step>
+      </List>
 
-      <TextField label={ts.clientId} value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" spellCheck={false} />
-      <TextField
+      <TextInput label={ts.clientId} value={clientId} onChange={(e) => setClientId(e.currentTarget.value)} autoComplete="off" spellCheck={false} />
+      <PasswordInput
         label={status.app_configured ? ts.clientSecretSaved : ts.clientSecret}
         value={secret}
-        onChange={(e) => setSecret(e.target.value)}
-        type="password"
+        onChange={(e) => setSecret(e.currentTarget.value)}
         autoComplete="off"
         spellCheck={false}
       />
-      {error ? <p style={{ margin: 0, color: "var(--color-error)" }}>{error}</p> : null}
-      <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-        <Button onClick={save} disabled={saving || !clientId.trim() || !secret.trim()} variant={status.app_configured ? "secondary" : "primary"}>
+      {error ? <Text c="red">{error}</Text> : null}
+      <Group>
+        <Button onClick={save} loading={saving} disabled={!clientId.trim() || !secret.trim()} variant={status.app_configured ? "default" : "filled"}>
           {status.app_configured ? ts.update : ts.save}
         </Button>
         {status.app_configured ? (
-          <Button onClick={() => window.location.assign("/api/spotify/connect")} variant={status.connected ? "secondary" : "primary"}>
+          <Button
+            leftSection={<IconBrandSpotify size={18} />}
+            onClick={() => window.location.assign("/api/spotify/connect")}
+            variant={status.connected ? "default" : "filled"}
+          >
             {status.connected ? ts.reconnect : ts.connect}
           </Button>
         ) : null}
         {status.app_configured ? (
           <Button
-            variant="ghost"
+            variant="subtle"
+            color="gray"
             onClick={() => {
               if (window.confirm(ts.removeConfirm)) removeApp().then(() => (setClientId(""), setSecret("")));
             }}
@@ -141,9 +157,9 @@ export function SpotifySetup({
             {ts.remove}
           </Button>
         ) : null}
-      </div>
-      {status.app_configured && !status.connected ? <p style={{ margin: 0, color: "var(--color-fg-dim)" }}>{rich(ts.step4)}</p> : null}
-      {status.connected ? <p style={{ margin: 0, color: "var(--color-accent)" }}>{ts.connected}</p> : null}
-    </Page>
+      </Group>
+      {status.app_configured && !status.connected ? <Text c="dimmed">{rich(ts.step4)}</Text> : null}
+      {status.connected ? <Text c="green">{ts.connected}</Text> : null}
+    </PageShell>
   );
 }

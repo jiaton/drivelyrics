@@ -9,7 +9,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sse_starlette.sse import EventSourceResponse
 
-from app.auth.deps import current_user
+from app.auth.deps import client_ip, current_user
 from app.auth.models import User
 from app.auth.schemas import OkResponse
 from app.core.config import settings as app_settings
@@ -86,14 +86,9 @@ async def events(user_id: int = Depends(feed_user)):
     return EventSourceResponse(stream(), ping=KEEPALIVE_SECONDS)
 
 
-def _client_address(request: Request) -> str:
-    # Behind Cloudflare → Caddy: the visitor's address is in Cf-Connecting-Ip.
-    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "")
-
-
 @router.post("/v1/link", response_model=LinkStarted)
 async def link_start(body: LinkStart, request: Request):
-    if not _link_start_limit.allow(_client_address(request)):
+    if not _link_start_limit.allow(client_ip(request)):
         raise HTTPException(status_code=429, detail="one link request every 2 seconds")
     code, poll_secret = links.start(body.client_name)
     return LinkStarted(

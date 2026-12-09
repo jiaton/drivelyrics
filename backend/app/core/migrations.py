@@ -15,8 +15,10 @@ from sqlmodel import SQLModel
 from app.auth.models import AuthSession, User  # noqa: F401  (registers tables)
 from app.core.config import settings
 from app.core.crypto import encrypt
+from app.lyrics.lrc_parser import is_synced
 from app.lyrics.models import CantoneseVote, LyricsText, TrackMatch  # noqa: F401
-from app.feed.models import FeedSettings, FeedToken, FeedUsage  # noqa: F401
+from app.rooms.models import Room
+from app.feed.models import FeedDispatch, FeedSettings, FeedToken, FeedUsage  # noqa: F401
 from app.preferences.models import UserPreferences  # noqa: F401
 from app.recognize.models import RecognizerKey  # noqa: F401
 from app.spotify.models import SpotifyApp, SpotifyToken  # noqa: F401
@@ -143,6 +145,30 @@ def _v7_github_sign_in(conn: Connection) -> None:
     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_github_id ON users (github_id)"))
 
 
+def _v8_plain_lyrics(conn: Connection) -> None:
+    """Untimed lyrics can be picked by hand (2026-11-26): `lyricstext.synced`, read from
+    each cached text (NetEase keeps untimed lyrics as plain text or all at 00:00). LRCLIB
+    rows with no text were cached when only its timed lyrics were read; they're dropped
+    so the next read also gets its plain lyrics."""
+    if "lyricstext" not in _tables(conn):
+        return
+    if "synced" not in _columns(conn, "lyricstext"):
+        conn.execute(text("ALTER TABLE lyricstext ADD COLUMN synced BOOLEAN NOT NULL DEFAULT 1"))
+    plain = [
+        {"source": source, "song_id": song_id}
+        for source, song_id, lrc in conn.execute(text("SELECT source, song_id, lrc_text FROM lyricstext WHERE lrc_text != ''"))
+        if not is_synced(lrc)
+    ]
+    if plain:
+        conn.execute(text("UPDATE lyricstext SET synced = 0 WHERE source = :source AND song_id = :song_id"), plain)
+    conn.execute(text("DELETE FROM lyricstext WHERE source = 'lrclib' AND lrc_text = ''"))
+
+
+def _v9_rooms_and_feed_dispatch(conn: Connection) -> None:
+    Room.__table__.create(conn, checkfirst=True)
+    FeedDispatch.__table__.create(conn, checkfirst=True)
+
+
 STEPS: list[Callable[[Connection], None]] = [
     _v1_multi_user,
     _v2_lyrics_source,
@@ -151,6 +177,8 @@ STEPS: list[Callable[[Connection], None]] = [
     _v5_cantonese_votes,
     _v6_now_playing_source,
     _v7_github_sign_in,
+    _v8_plain_lyrics,
+    _v9_rooms_and_feed_dispatch,
 ]
 
 

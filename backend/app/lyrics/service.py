@@ -9,7 +9,7 @@ from sqlmodel import Session, select
 
 from app.lyrics.cantonese import is_cantonese
 from app.lyrics.jyutping import line_jyutping
-from app.lyrics.lrc_parser import parse_lrc
+from app.lyrics.lrc_parser import is_synced, parse_lyrics
 from app.lyrics.matching import Candidate, ScoredCandidate, is_acceptable, is_confident, query_title, rank, split_artists
 from app.lyrics.models import CantoneseVote, LyricsText, TrackMatch, UserTrackSource
 from app.lyrics.ports import LyricsSourcePort
@@ -31,8 +31,8 @@ class UnknownSource(Exception):
     pass
 
 
-class NoSyncedLyrics(Exception):
-    pass
+class NoLyrics(Exception):
+    """The song has no lyrics at all, timed or not."""
 
 
 class ProviderUnavailable(Exception):
@@ -56,6 +56,7 @@ class LyricsResult:
     manual: bool
     cantonese: bool = False
     romanization_lines: list[dict] = field(default_factory=list)  # Jyutping, Cantonese songs only
+    synced: bool = True  # False: plain text, `t` is each line's index (lrc_parser.parse_plain)
 
 
 class LyricsService:
@@ -79,47 +80,67 @@ class LyricsService:
     def _ordered(self, order: list[str]) -> list[LyricsSourcePort]:
         return [self._sources[n] for n in order if n in self._sources]
 
-    async def _search(self, source: LyricsSourcePort, track: TrackInfo, broad: bool) -> list[ScoredCandidate]:
+    async def _search(self, source: LyricsSourcePort, track: TrackInfo, broad: bool, synced_only: bool) -> list[ScoredCandidate]:
         """"title artist" first; then, if broad or nothing convincing came back, the bare
         title as well (a differently written artist in the query can push the real song
-        out of the provider's top hits: 兄弟 + "Mayday" returned only other artists')."""
-        hits = await source.search(f"{track.title} {' '.join(split_artists(track.artist))}")
+        out of the provider's top hits: 兄弟 + "Mayday" returned only other artists').
+        synced_only: leave out hits known to have only plain lyrics (automatic matching)."""
+
+        async def hits_for(query: str) -> list[Candidate]:
+            found = await source.search(query)
+            return [c for c in found if c.synced is not False] if synced_only else found
+
+        hits = await hits_for(f"{track.title} {' '.join(split_artists(track.artist))}")
         ranked = rank(track.title, track.artist, track.duration_ms, hits)
         if broad or not ranked or not is_confident(ranked[0]):
-            hits += await source.search(query_title(track.title))
+            hits += await hits_for(query_title(track.title))
             ranked = rank(track.title, track.artist, track.duration_ms, hits)
         return ranked
 
     async def match_in(self, source: LyricsSourcePort, track: TrackInfo) -> ScoredCandidate | None:
-        ranked = await self._search(source, track, broad=False)
+        ranked = await self._search(source, track, broad=False, synced_only=True)
         return ranked[0] if ranked and is_acceptable(ranked[0]) else None
 
-    async def candidates(self, track: TrackInfo) -> list[ScoredCandidate]:
-        """Everything plausible from every source, best first, for the manual picker."""
+    async def candidates(self, db: Session, track: TrackInfo) -> list[ScoredCandidate]:
+        """Everything plausible from every source, best first, for the manual picker —
+        plain (untimed) lyrics included: they can be picked too. Whether a hit is timed
+        is filled in from the cache where the provider's search doesn't say."""
         results = await asyncio.gather(
-            *(self._search(s, track, broad=True) for s in self._sources.values()), return_exceptions=True
+            *(self._search(s, track, broad=True, synced_only=False) for s in self._sources.values()), return_exceptions=True
         )
         merged = [c for r in results if isinstance(r, list) for c in r]
-        merged.sort(key=lambda c: c.score, reverse=True)
-        return merged[:MAX_CANDIDATES]
+        merged.sort(key=lambda c: (c.score, c.candidate.synced is not False), reverse=True)
+        merged = merged[:MAX_CANDIDATES]
+        _known_timing(db, [c.candidate for c in merged])
+        return merged
 
     async def _text(self, db: Session, source: str, song_id: str) -> LyricsText:
         row = db.get(LyricsText, (source, song_id))
         if row is not None:
             return row
         raw = await self._sources[source].fetch_raw_lyric(song_id)
+        lrc = raw.lrc or ""
         row = LyricsText(
-            source=source, song_id=song_id, lrc_text=raw.lrc or "", tlyric_text=raw.tlyric or "", romanized=raw.romanized, fetched_at=time.time()
+            source=source,
+            song_id=song_id,
+            lrc_text=lrc,
+            synced=is_synced(lrc),
+            tlyric_text=raw.tlyric or "",
+            romanized=raw.romanized,
+            fetched_at=time.time(),
         )
         db.add(row)
         db.commit()
         return row
 
     def _result(self, row: TrackMatch | None, text: LyricsText | None, cantonese: bool = False) -> LyricsResult:
-        lines = parse_lrc(text.lrc_text) if text else []
+        synced = text.synced if text else True
+        lines = parse_lyrics(text.lrc_text, synced) if text else []
         return LyricsResult(
             lines=lines,
-            translation_lines=parse_lrc(text.tlyric_text) if text else [],
+            # Matched to lines by time, which plain lyrics don't have.
+            translation_lines=parse_lyrics(text.tlyric_text, True) if text and synced else [],
+            synced=synced,
             source=row.source if row and text else "",
             song_id=row.source_song_id if row and text else "",
             manual=bool(row and text and row.manual),
@@ -142,14 +163,18 @@ class LyricsService:
         return row
 
     async def _lyrics_of(self, db: Session, row: TrackMatch) -> LyricsText | None:
-        """The row's lyrics if it points at a song with synced lines."""
+        """The row's lyrics if it points at a song with synced lines — or, for a manual
+        row (someone picked it by hand), with any lines at all."""
         if not row.source_song_id or row.source not in self._sources:
             return None
         text = await self._text(db, row.source, row.source_song_id)
-        return text if parse_lrc(text.lrc_text) else None
+        if not row.manual and not text.synced:
+            return None
+        return text if parse_lyrics(text.lrc_text, text.synced) else None
 
     async def get_lyrics(self, db: Session, track: TrackInfo, order: list[str], user_id: int | None = None) -> LyricsResult:
-        """The first source in the reader's order whose row has synced lyrics. Within a
+        """The first source in the reader's order whose row has synced lyrics (plain ones
+        only when picked by hand: automatic matches fall through to the next source). Within a
         source, a manual row (someone's correction) simply *is* that source's answer; a
         manual row with no song ("this source has the wrong song") is skipped and never
         re-searched. A source is only searched when a reader reaches it, and the result
@@ -195,17 +220,19 @@ class LyricsService:
         - wrong_source: the reader said the lyrics they were shown (from that other
           source) were the wrong song. That source is then skipped for this track, for
           everyone — without this, switching source is just a personal preference.
-        Validated by fetching the lyrics, so a pick can't point at nothing."""
+        Validated by fetching the lyrics, so a pick can't point at nothing. Plain
+        (untimed) lyrics can be picked: when a source has only those, they beat none."""
         if source not in self._sources or (wrong_source is not None and wrong_source not in self._sources):
             raise UnknownSource(source)
         text = await self._text(db, source, song_id)
-        if not parse_lrc(text.lrc_text):
-            raise NoSyncedLyrics(f"{source}:{song_id}")
+        if not parse_lyrics(text.lrc_text, text.synced):
+            raise NoLyrics(f"{source}:{song_id}")
         row = db.get(TrackMatch, (track.track_id, source))
-        if row is None or row.manual or row.source_song_id != song_id:
+        if row is None or row.manual or row.source_song_id != song_id or not text.synced:
             # A different answer than this source's automatic match: a correction.
             # (Re-picking the automatic match itself, e.g. to switch source, changes
-            # nothing for anyone else and isn't one.)
+            # nothing for anyone else and isn't one — unless its lyrics are untimed:
+            # automatic matching never shows those, so picking them is what makes them shown.)
             row = self._save(db, track, source, song_id, manual=True, user_id=user_id)
         if wrong_source and wrong_source != source:
             self._save(db, track, wrong_source, "", manual=True, user_id=user_id)
@@ -218,7 +245,7 @@ class LyricsService:
         self.counters["picks"] += 1
         return await self._finish(db, track.track_id, row, text, user_id)
 
-    async def search(self, query: str, order: list[str]) -> list[Candidate]:
+    async def search(self, db: Session, query: str, order: list[str]) -> list[Candidate]:
         """Free-text search (the search screen, no Spotify track involved): each source's
         own hits in its own order, sources in `order`. A failing source is left out."""
         sources = self._ordered(order)
@@ -231,11 +258,12 @@ class LyricsService:
                 self.counters[f"error:{source.name}"] += 1
                 continue
             hits += result[:SEARCH_HITS_PER_SOURCE]
+        _known_timing(db, hits)
         return hits
 
-    async def song(self, db: Session, source: str, song_id: str) -> LyricsResult:
-        """One provider song's lyrics, for the search screen. Cached like any other
-        lyrics text; touches no track's match."""
+    async def song(self, db: Session, source: str, song_id: str, *, track_id: str = "", user_id: int | None = None) -> LyricsResult:
+        """One provider song's lyrics, for the search screen and the picker's preview,
+        plain ones included. Cached like any other lyrics text; touches no track's match."""
         if source not in self._sources:
             raise UnknownSource(source)
         try:
@@ -243,11 +271,19 @@ class LyricsService:
         except Exception as exc:
             self.counters[f"error:{source}"] += 1
             raise ProviderUnavailable(source) from exc
-        if not parse_lrc(text.lrc_text):
-            raise NoSyncedLyrics(f"{source}:{song_id}")
-        result = await self._finish(db, "", None, text)
+        if not parse_lyrics(text.lrc_text, text.synced):
+            raise NoLyrics(f"{source}:{song_id}")
+        result = await self._finish(db, track_id, None, text, user_id)
         result.source, result.song_id = source, song_id
         return result
+
+
+def _known_timing(db: Session, hits: list[Candidate]) -> None:
+    """Fill in whether a hit is timed from the cache, where the provider's search
+    didn't say (NetEase): lyrics someone already opened."""
+    for hit in hits:
+        if hit.synced is None and (text := db.get(LyricsText, (hit.source, hit.song_id))) is not None and text.lrc_text:
+            hit.synced = text.synced
 
 
 def forget_user(db: Session, user_id: int) -> None:

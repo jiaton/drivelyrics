@@ -6,7 +6,7 @@ from app.lyrics.matching import Candidate
 
 @dataclass
 class RawLyric:
-    lrc: str | None
+    lrc: str | None  # timed LRC if the provider has it, else its plain text
     tlyric: str | None  # translated LRC, if the provider has one
     romanized: bool = False  # the provider has a romanization too (see LyricsText.romanized)
 
@@ -22,5 +22,6 @@ class LyricsSourcePort(Protocol):
         ...
 
     async def fetch_raw_lyric(self, song_id: str) -> RawLyric:
-        """Both fields None means the provider has no synced lyrics for this song."""
+        """lrc None means the provider has no lyrics at all for this song. Whether
+        they're timed is read from the text (lrc_parser.is_synced), not reported here."""
         ...

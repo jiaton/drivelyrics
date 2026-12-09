@@ -1,0 +1,29 @@
+/* The room pill in the lyrics screens' header (NowPlayingScreen, NoPlayerScreen). */
+.np-header .np-room-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.np-header .np-room-pill {
+  flex: none;
+  border: 0;
+  border-radius: 100px;
+  padding: 0.5rem 0.65rem;
+  background: #1db954;
+  color: #000;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .np-header:has(.np-room-actions) {
+    flex-wrap: wrap;
+  }
+
+  .np-header .np-room-actions {
+    flex-basis: 100%;
+  }
+}

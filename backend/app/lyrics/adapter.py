@@ -65,9 +65,12 @@ class LrclibClient(LyricsSourcePort):
                 duration_ms=int(hit["duration"] * 1000) if hit.get("duration") else None,
                 album=hit.get("albumName"),
                 source=self.name,
+                synced=bool(hit.get("syncedLyrics")),
             )
             for hit in hits[:10]
-            if hit.get("syncedLyrics") and not hit.get("instrumental")  # plain text can't scroll
+            # Plain-only hits are kept for the picker and search (marked); automatic
+            # matching skips them (service._search).
+            if (hit.get("syncedLyrics") or hit.get("plainLyrics")) and not hit.get("instrumental")
         ]
 
     async def fetch_raw_lyric(self, song_id: str) -> RawLyric:
@@ -77,4 +80,4 @@ class LrclibClient(LyricsSourcePort):
                 return RawLyric(lrc=None, tlyric=None)
             resp.raise_for_status()
             body = resp.json()
-        return RawLyric(lrc=body.get("syncedLyrics") or None, tlyric=None)
+        return RawLyric(lrc=body.get("syncedLyrics") or body.get("plainLyrics") or None, tlyric=None)

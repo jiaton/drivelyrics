@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button } from "../../../components/ui/Button";
+import { Button, Flex, Group, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
+import { IconChevronLeft, IconLock, IconMicrophone, IconSearch } from "@tabler/icons-react";
 import { LoadingSpinner } from "../../../components/ui/LoadingSpinner";
+import { LyricsArea } from "../../../components/ui/LyricsArea";
+import { ToggleChip } from "../../../components/ui/ToggleChip";
 import { ApiError } from "../../../lib/api";
-import { formatDuration } from "../../../lib/format";
 import { navigate, useLocation } from "../../../lib/nav";
 import { useI18n } from "../../../i18n";
 import type { LyricsData } from "../../now-playing/api/useLyrics";
@@ -11,9 +13,13 @@ import { useWakeLock } from "../../now-playing/hooks/useWakeLock";
 import { usePreferences } from "../../preferences/api/usePreferences";
 import { fetchSong, searchSongs } from "../api/search";
 import type { SearchHit } from "../types";
+import { SearchResult } from "./SearchResult";
 import type { ClientNowPlaying, LyricLine } from "../../now-playing/types";
-import { clearAnchor, clockAt, loadAnchor, resumePosition, saveAnchor } from "../lib/playAlong";
-import "./SearchScreen.css";
+import { RoomHostButton } from "../../rooms/host/RoomHostButton";
+import { useRoomController, useRoomExists, useRoomHosting, useRoomPresentation } from "../../rooms/host/RoomHostProvider";
+import { lyricsIdentity, WAITING, type LocalPresentation } from "../../rooms/host/hostApi";
+import { RESUME_GRACE_MS, clearAnchor, clockAt, loadAnchor, resumePosition, saveAnchor } from "../lib/playAlong";
+import { useRoomText } from "../../rooms/i18n";
 
 const hitKey = (h: SearchHit) => `${h.source}:${h.song_id}`;
 const searchUrl = (params: Record<string, string>) => `/search?${new URLSearchParams(params)}`;
@@ -26,6 +32,7 @@ const searchUrl = (params: Record<string, string>) => `/search?${new URLSearchPa
  */
 export function SearchScreen() {
   const { t } = useI18n();
+  const roomText = useRoomText();
   const ts = t.app.search;
   const location = useLocation();
   const params = new URLSearchParams(location.split("?")[1] ?? "");
@@ -35,21 +42,49 @@ export function SearchScreen() {
   const [input, setInput] = useState(query);
   const [results, setResults] = useState<SearchHit[] | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [lyrics, setLyrics] = useState<LyricsData | null>(null);
+  const [loadedSong, setLoadedSong] = useState<{ id: string; data: LyricsData } | null>(null);
+  const lyrics = loadedSong?.id === song ? loadedSong.data : null;
   const [songError, setSongError] = useState<string | null>(null);
+  // The one result whose first lines show under it (hitKey), if any.
+  const [previewed, setPreviewed] = useState<string | null>(null);
   const { preferences, updatePreferences } = usePreferences();
   // Play-along: null = static (read freely); else the clock the lyrics follow.
   const clockRef = useRef<ClientNowPlaying | null>(null);
+  const clockSong = useRef<string | null>(null);
   const [following, setFollowing] = useState(false);
+  const controller = useRoomController();
+  const roomExists = useRoomExists();
+  const hosting = useRoomHosting();
+  const hit = results?.find((h) => hitKey(h) === song);
+  const identity = lyrics && lyricsIdentity(lyrics.source, lyrics.songId);
+  const lastLine = lyrics?.lines[lyrics.lines.length - 1]?.t;
+  const presentationFor = (clock: ClientNowPlaying | null): LocalPresentation | undefined =>
+    clock && identity && hit && lastLine !== undefined ? {
+      mode: "search",
+      track: { id: song, title: hit.name, artist: hit.artists.join(", "), duration_ms: hit.duration_ms },
+      clock,
+      endMs: lastLine + RESUME_GRACE_MS,
+      lyrics: identity,
+    } : undefined;
+
+  const presentation = following && clockSong.current === song ? presentationFor(clockRef.current) : undefined;
+  // A fresh page load may find a server anchor before the local lyrics/anchor are
+  // restored. Let it run until this screen explicitly locks or stops following.
+  useRoomPresentation(presentation, { preserveWhenMissing: true });
+
 
   const anchor = (line: LyricLine) => {
     clockRef.current = clockAt(line.t, performance.now());
+    clockSong.current = song;
     saveAnchor({ song, positionMs: line.t, at: Date.now() });
+    const presentation = presentationFor(clockRef.current);
+    if (presentation) controller?.setPresentation(presentation);
     setFollowing(true);
   };
   const stopFollowing = () => {
     clockRef.current = null;
     clearAnchor();
+    controller?.setPresentation(WAITING);
     setFollowing(false);
   };
 
@@ -57,10 +92,11 @@ export function SearchScreen() {
   useEffect(() => {
     clockRef.current = null;
     setFollowing(false);
-    if (!lyrics || lyrics.lines.length === 0) return;
+    if (!lyrics || lyrics.lines.length === 0 || !lyrics.synced) return;
     const position = resumePosition(loadAnchor(), song, lyrics.lines[lyrics.lines.length - 1].t, Date.now());
     if (position !== null) {
       clockRef.current = clockAt(position, performance.now());
+      clockSong.current = song;
       setFollowing(true);
     }
   }, [lyrics, song]);
@@ -72,6 +108,7 @@ export function SearchScreen() {
   useEffect(() => {
     setResults(null);
     setSearchError(null);
+    setPreviewed(null);
     if (!query) return;
     let cancelled = false;
     searchSongs(query)
@@ -84,13 +121,12 @@ export function SearchScreen() {
   }, [query]);
 
   useEffect(() => {
-    setLyrics(null);
     setSongError(null);
     const [source, songId] = song.split(":");
     if (!source || !songId) return;
     let cancelled = false;
     fetchSong(source, songId)
-      .then((data) => !cancelled && setLyrics(data))
+      .then((data) => !cancelled && setLoadedSong({ id: song, data }))
       .catch((err: Error) => !cancelled && setSongError(err instanceof ApiError && err.status === 422 ? ts.noSynced : ts.failed));
     return () => {
       cancelled = true;
@@ -107,40 +143,46 @@ export function SearchScreen() {
   const label = (source: string) => t.app.sourceNames[source] ?? source;
 
   if (song) {
-    const hit = results?.find((h) => hitKey(h) === song);
+    const crowded = following || roomExists;
     return (
-      <div className="search-screen">
-        <header className="search-header">
-          <button className="search-link" onClick={() => navigate(searchUrl({ q: query }))}>
-            ‹ {ts.results}
-          </button>
-          <span className="search-title">
-            {hit ? `${hit.name} — ${hit.artists.join(", ")} · ${label(hit.source)}` : ""}
-          </span>
-          {lyrics && lyrics.translationLines.length > 0 ? (
-            <button className="search-chip" aria-pressed={preferences.show_translation} onClick={() => updatePreferences({ show_translation: !preferences.show_translation })}>
-              {ts.translation}
-            </button>
-          ) : null}
-          {following ? (
-            <button className="search-chip" aria-pressed onClick={stopFollowing}>
-              {ts.stopFollow}
-            </button>
-          ) : null}
-          {lyrics?.cantonese ? (
-            <button className="search-chip" aria-pressed={preferences.show_jyutping} onClick={() => updatePreferences({ show_jyutping: !preferences.show_jyutping })}>
-              {ts.jyutping}
-            </button>
-          ) : null}
-          <button className="search-link" onClick={exit}>
-            {ts.exit}
-          </button>
-        </header>
-        <div className="search-body">
+      <Stack h="100%" gap={0}>
+        {/* Following or hosting adds actions: on a phone the song keeps the first row
+            to itself and the actions get the second. */}
+        <Flex px="md" py="sm" gap="sm" direction={crowded ? { base: "column", sm: "row" } : "row"}
+          align={crowded ? { base: "stretch", sm: "center" } : "center"}>
+          <Group gap="sm" wrap="nowrap" flex={1} miw={0}>
+            <Button variant="subtle" color="gray" px="xs" leftSection={<IconChevronLeft size={18} />} onClick={() => navigate(searchUrl({ q: query }))}>
+              {ts.results}
+            </Button>
+            <Text c="dimmed" size="sm" truncate flex={1}>
+              {hit ? `${hit.name} — ${hit.artists.join(", ")} · ${label(hit.source)}` : ""}
+            </Text>
+          </Group>
+          <Group gap={crowded ? "xs" : "sm"} wrap={crowded ? "wrap" : "nowrap"}>
+            {lyrics && lyrics.translationLines.length > 0 ? (
+              <ToggleChip pressed={preferences.show_translation} onClick={() => updatePreferences({ show_translation: !preferences.show_translation })}>
+                {ts.translation}
+              </ToggleChip>
+            ) : null}
+            {following ? (
+              <ToggleChip pressed onClick={stopFollowing}>
+                {ts.stopFollow}
+              </ToggleChip>
+            ) : null}
+            {lyrics?.cantonese ? (
+              <ToggleChip pressed={preferences.show_jyutping} onClick={() => updatePreferences({ show_jyutping: !preferences.show_jyutping })}>
+                {ts.jyutping}
+              </ToggleChip>
+            ) : null}
+            <RoomHostButton canStart={presentation !== undefined} />
+            <ExitButton label={ts.exit} onClick={exit} />
+          </Group>
+        </Flex>
+        <LyricsArea>
           {songError ? (
-            <p className="search-note error" style={{ padding: "1rem 1.75rem" }}>
+            <Text c="red" px="xl" py="md">
               {songError}
-            </p>
+            </Text>
           ) : !lyrics ? (
             <LoadingSpinner />
           ) : (
@@ -151,67 +193,82 @@ export function SearchScreen() {
               romanizationLines={lyrics.romanizationLines}
               showJyutping={preferences.show_jyutping}
               nowPlayingRef={following ? clockRef : undefined}
-              onSettle={anchor}
-              onLineTap={anchor}
+              syncOffsetMs={hosting ? preferences.sync_offset_ms : undefined}
+              onSettle={lyrics.synced ? anchor : undefined}
+              onLineTap={lyrics.synced ? anchor : undefined}
             />
           )}
-        </div>
-        {lyrics && !following ? (
-          <p style={{ margin: 0, padding: "0.5rem 1.5rem 0.9rem", color: "var(--color-fg-dim)", fontSize: "0.8rem", textAlign: "center" }}>{ts.followHint}</p>
+        </LyricsArea>
+        {hosting && following ? (
+          <Group justify="center" gap="xs" px="lg" py="xs">
+            <IconLock size={14} color="var(--mantine-color-green-5)" aria-hidden />
+            <Text size="xs" c="dimmed">{roomText.host.following}</Text>
+          </Group>
         ) : null}
-      </div>
+        {lyrics && !following ? (
+          <Text size="xs" c="dimmed" ta="center" px="lg" py="xs">
+            {lyrics.synced ? ts.followHint : t.app.noTiming}
+          </Text>
+        ) : null}
+      </Stack>
     );
   }
 
   return (
-    <div className="search-screen">
-      <header className="search-header">
-        <form className="search-form" onSubmit={submit} role="search">
-          <input
-            className="search-input"
+    <Stack h="100%" gap={0}>
+      <Flex direction={{ base: "column", sm: "row" }} align={{ base: "stretch", sm: "center" }} px="md" py="sm" gap="sm">
+        <Group component="form" onSubmit={submit} role="search" gap="sm" wrap="nowrap" flex={1}>
+          <TextInput
+            flex={1}
             type="search"
             enterKeyHint="search"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => setInput(e.currentTarget.value)}
             placeholder={ts.placeholder}
             aria-label={ts.placeholder}
             maxLength={100}
             autoFocus={!query}
+            leftSection={<IconSearch size={18} />}
           />
           <Button type="submit" disabled={!input.trim()}>
             {ts.submit}
           </Button>
-        </form>
-        <button className="search-link" onClick={() => navigate("/listen")}>
-          {t.app.openListen}
-        </button>
-        <button className="search-link" onClick={exit}>
-          {ts.exit}
-        </button>
-      </header>
-      <div className="search-body">
-        <div className="search-results">
-          {!query ? <p className="search-note">{ts.hint}</p> : null}
-          {query && !results && !searchError ? <p className="search-note">{ts.searching}</p> : null}
-          {searchError ? <p className="search-note error">{searchError}</p> : null}
-          {results?.length === 0 ? <p className="search-note">{ts.nothingFound}</p> : null}
+        </Group>
+        <Group justify="space-between" gap="sm" wrap="nowrap">
+          <Button variant="subtle" color="gray" px="xs" leftSection={<IconMicrophone size={18} />} onClick={() => navigate("/listen")}>
+            {t.app.openListen}
+          </Button>
+          <RoomHostButton />
+          <ExitButton label={ts.exit} onClick={exit} />
+        </Group>
+      </Flex>
+      <ScrollArea flex={1} px="md">
+        <Stack gap="3xs" pb="lg">
+          {!query ? <Text c="dimmed" py="md">{ts.hint}</Text> : null}
+          {query && !results && !searchError ? <Text c="dimmed" py="md">{ts.searching}</Text> : null}
+          {searchError ? <Text c="red" py="md">{searchError}</Text> : null}
+          {results?.length === 0 ? <Text c="dimmed" py="md">{ts.nothingFound}</Text> : null}
           {results?.map((h) => (
-            <button key={hitKey(h)} className="search-hit" onClick={() => navigate(searchUrl({ q: query, song: hitKey(h) }))}>
-              <span className="search-hit-main">
-                <div>{h.name}</div>
-                <div className="search-hit-sub">
-                  {h.artists.join(", ")}
-                  {h.album ? ` · ${h.album}` : ""}
-                </div>
-              </span>
-              <span className="search-hit-side">
-                <div>{formatDuration(h.duration_ms)}</div>
-                <div>{label(h.source)}</div>
-              </span>
-            </button>
+            <SearchResult
+              key={hitKey(h)}
+              hit={h}
+              source={label(h.source)}
+              expanded={previewed === hitKey(h)}
+              onToggle={() => setPreviewed((open) => (open === hitKey(h) ? null : hitKey(h)))}
+              onOpen={() => navigate(searchUrl({ q: query, song: hitKey(h) }))}
+            />
           ))}
-        </div>
-      </div>
-    </div>
+        </Stack>
+      </ScrollArea>
+    </Stack>
+  );
+}
+
+/** Back to the lyrics screen. */
+function ExitButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button variant="subtle" color="gray" px="xs" onClick={onClick}>
+      {label}
+    </Button>
   );
 }

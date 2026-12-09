@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Button } from "../../../components/ui/Button";
-import { CopyBox } from "../../../components/ui/CopyBox";
-import { TextField } from "../../../components/ui/TextField";
-import { fill } from "../../../i18n/rich";
+import { Button, Code, Divider, Group, Paper, Stack, Text, TextInput } from "@mantine/core";
+import { CopyValue } from "../../../components/shared/CopyValue";
+import { Section } from "../../../components/shared/Section";
+import { fill, rich } from "../../../i18n/rich";
 import { useI18n } from "../../../i18n";
 import { SOURCE_URL } from "../../landing/components/GitHubLink";
 import { feedApi } from "../api/feedApi";
@@ -59,44 +59,51 @@ export function FeedTokens({ onChanged }: { onChanged: () => void }) {
 
   const cmd = created ? commands(created) : null;
   return (
-    <section className="feed-section">
-      <h2>{tf.tokens}</h2>
-      <p className="feed-hint">{tf.tokensHint}</p>
-      {tokens.map((token) => (
-        <div key={token.id} className="feed-token">
-          <div>
-            <div>
-              {token.name} <code className="feed-token-meta">{token.prefix}…</code>
-            </div>
-            <div className="feed-token-meta">
-              {fill(tf.tokenMeta, {
-                created: new Date(token.created_at * 1000).toLocaleDateString(),
-                used: token.last_used_at ? fill(tf.lastUsed, { ago: ago(tf, token.last_used_at) }) : tf.neverUsed,
-              })}
-            </div>
-          </div>
-          <Button variant="ghost" onClick={() => revoke(token)}>
-            {tf.revoke}
-          </Button>
-        </div>
-      ))}
-      {cmd ? (
-        <div className="feed-reveal">
-          <span>{tf.newToken}</span>
-          <CopyBox value={created!} />
-          <span className="feed-hint">{tf.tryIt}</span>
-          <CopyBox value={cmd.curl} multiline />
-          <span className="feed-hint">{tf.runClient}</span>
-          <CopyBox value={cmd.client} multiline />
-        </div>
+    <Section title={tf.tokens} hint={tf.tokensHint}>
+      <Stack gap={0}>
+        {tokens.map((token) => (
+          <Stack key={token.id} gap={0}>
+            <Group justify="space-between" wrap="nowrap" py="xs">
+              <Stack gap="3xs">
+                <Text>
+                  {token.name} <Code>{token.prefix}…</Code>
+                </Text>
+                <Text size="sm" c="dimmed">
+                  {fill(tf.tokenMeta, {
+                    created: new Date(token.created_at * 1000).toLocaleDateString(),
+                    used: token.last_used_at ? fill(tf.lastUsed, { ago: ago(tf, token.last_used_at) }) : tf.neverUsed,
+                  })}
+                </Text>
+              </Stack>
+              <Button variant="subtle" color="gray" onClick={() => revoke(token)}>
+                {tf.revoke}
+              </Button>
+            </Group>
+            <Divider />
+          </Stack>
+        ))}
+      </Stack>
+      {cmd && created ? (
+        <Paper withBorder p="md" radius="md">
+          <Stack gap="xs">
+            <Text>{tf.newToken}</Text>
+            <CopyValue value={created} />
+            <Text size="sm" c="dimmed">
+              {tf.tryIt}
+            </Text>
+            <CopyValue value={cmd.curl} multiline />
+            <Text size="sm" c="dimmed">
+              {rich(tf.runClient)}
+            </Text>
+            <CopyValue value={cmd.client} multiline />
+          </Stack>
+        </Paper>
       ) : null}
-      <div className="feed-row" style={{ alignItems: "flex-end" }}>
-        <div style={{ flex: 1, minWidth: "12rem" }}>
-          <TextField label={tf.tokenName} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
-        </div>
+      <Group align="flex-end">
+        <TextInput flex={1} miw="fieldLg" label={tf.tokenName} value={name} maxLength={40} onChange={(e) => setName(e.currentTarget.value)} />
         <Button onClick={create}>{tf.create}</Button>
-      </div>
-      {error ? <p className="feed-warning">{error}</p> : null}
-    </section>
+      </Group>
+      {error ? <Text c="red">{error}</Text> : null}
+    </Section>
   );
 }

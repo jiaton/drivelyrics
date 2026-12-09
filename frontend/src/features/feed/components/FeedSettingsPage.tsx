@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "../../../components/ui/Button";
-import { Page } from "../../../components/ui/Page";
+import { Anchor, Button, Group, List, Text } from "@mantine/core";
+import { IconExternalLink } from "@tabler/icons-react";
+import { BackButton } from "../../../components/shared/BackButton";
+import { PageShell } from "../../../components/shared/PageShell";
+import { Section } from "../../../components/shared/Section";
 import { rich } from "../../../i18n/rich";
 import { useI18n } from "../../../i18n";
 import { navigate } from "../../../lib/nav";
@@ -12,7 +15,6 @@ import { FeedSchedule } from "./FeedSchedule";
 import { FeedStatusPanel } from "./FeedStatusPanel";
 import { FeedTokens } from "./FeedTokens";
 import { FeedWebhook } from "./FeedWebhook";
-import "./feed.css";
 
 const STATUS_EVERY_MS = 3000;
 const DOCS_URL = `${SOURCE_URL}/blob/main/docs/feed.md`;
@@ -57,61 +59,63 @@ export function FeedSettingsPage({
     onSourcesChanged();
   };
 
+  const back = (
+    <Group justify="space-between">
+      <BackButton label={tf.back} onClick={() => navigate("/")} />
+      <Anchor href={DOCS_URL} target="_blank" rel="noreferrer">
+        {tf.docs}
+      </Anchor>
+    </Group>
+  );
+
   return (
-    <Page width={720}>
-      <div className="feed-row">
-        <Button variant="ghost" onClick={() => navigate("/")}>
-          {tf.back}
-        </Button>
-        <a href={DOCS_URL} target="_blank" rel="noreferrer" style={{ color: "var(--color-accent)" }}>
-          {tf.docs}
-        </a>
-      </div>
-      <h1 style={{ margin: 0 }}>{tf.title}</h1>
-      <p className="feed-hint">{rich(tf.intro)}</p>
+    <PageShell size="sm" title={tf.title} back={back}>
+      <Text c="dimmed">{rich(tf.intro)}</Text>
       {sources.feed_enabled ? (
         sources.effective === "feed" ? (
-          <p className="feed-status-line" style={{ color: "var(--color-accent)" }}>
-            {tf.sourceOn}
-          </p>
+          <Text c="green">{tf.sourceOn}</Text>
         ) : (
-          <div className="feed-row">
-            <span className="feed-hint">{tf.sourceOff}</span>
-            <Button variant="secondary" onClick={() => selectSource("feed").catch((err: Error) => setError(err.message))}>
+          <Group justify="space-between">
+            <Text c="dimmed">{tf.sourceOff}</Text>
+            <Button variant="default" onClick={() => selectSource("feed").catch((err: Error) => setError(err.message))}>
               {tf.useFeed}
             </Button>
-          </div>
+          </Group>
         )
       ) : null}
-      {error ? <p className="feed-warning">{error}</p> : null}
-      <section className="feed-section">
-        <h2>{tf.haTitle}</h2>
-        <p className="feed-hint">{rich(tf.haIntro)}</p>
-        <ol className="feed-hint" style={{ margin: 0, paddingLeft: "1.2rem", lineHeight: 1.7 }}>
-          <li>
-            <a href={HA_HACS_URL} target="_blank" rel="noreferrer" style={{ color: "var(--color-accent)" }}>
+      {error ? <Text c="red">{error}</Text> : null}
+      <Section title={tf.haTitle} hint={rich(tf.haIntro)}>
+        <List type="ordered" spacing="xs">
+          <List.Item>
+            <Anchor href={HA_HACS_URL} target="_blank" rel="noreferrer">
               {tf.haInstall}
-            </a>{" "}
-            {tf.haInstallNote}
-          </li>
-          <li>
-            <a href={HA_ADD_URL} target="_blank" rel="noreferrer" style={{ color: "var(--color-accent)" }}>
+            </Anchor>{" "}
+            <Text span c="dimmed">
+              {tf.haInstallNote}
+            </Text>
+          </List.Item>
+          <List.Item>
+            <Anchor href={HA_ADD_URL} target="_blank" rel="noreferrer">
               {tf.haAdd}
-            </a>{" "}
-            {tf.haAddNote}
-          </li>
-        </ol>
-        <a href={HA_REPO_URL} target="_blank" rel="noreferrer" className="feed-hint" style={{ color: "var(--color-accent)" }}>
-          {tf.haMore}
-        </a>
-      </section>
-      <section className="feed-section">
-        <h2>{tf.status}</h2>
-        {status ? <FeedStatusPanel status={status} /> : null}
-      </section>
+            </Anchor>{" "}
+            <Text span c="dimmed">
+              {tf.haAddNote}
+            </Text>
+          </List.Item>
+        </List>
+        <Group>
+          <Anchor href={HA_REPO_URL} target="_blank" rel="noreferrer">
+            <Group gap="2xs">
+              {tf.haMore}
+              <IconExternalLink size={16} />
+            </Group>
+          </Anchor>
+        </Group>
+      </Section>
+      <Section title={tf.status}>{status ? <FeedStatusPanel status={status} /> : null}</Section>
       <FeedTokens onChanged={changed} />
       {settings ? <FeedSchedule settings={settings} onSaved={setSettings} /> : null}
       {settings ? <FeedWebhook settings={settings} onChanged={changed} /> : null}
-    </Page>
+    </PageShell>
   );
 }

@@ -1,7 +1,7 @@
 /*
- * Token file — the only place a raw color/size value may be defined.
- * Everywhere else in the app references these variables, never a raw hex or px literal
- * for anything visual/theme-related (layout utilities like gap/padding are exempt).
+ * The lyrics screen's tokens (NowPlayingScreen, LyricsView and the hand-made Button,
+ * LoadingSpinner and ErrorState it uses): that screen stays off the UI kit so the car's
+ * first load carries none of it. Every other screen takes its look from src/theme/.
  */
 :root {
   --color-bg: #05070a;
@@ -11,7 +11,7 @@
   --color-accent: #1db954; /* Spotify green — used sparingly, e.g. connection dot */
   --color-error: #ff5f56;
 
-  --font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-family: "Segoe UI", system-ui, sans-serif; /* no web font: the lyrics screen ships none */
   --font-size-active: clamp(1.75rem, 4vw, 3rem);
   --font-size-inactive: clamp(1.25rem, 3vw, 2.25rem);
   --line-gap: 1.5rem;

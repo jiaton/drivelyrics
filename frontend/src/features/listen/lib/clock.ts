@@ -21,6 +21,8 @@ export function clockFrom(match: Recognized, recordedAt: number): ClientNowPlayi
     fetched_at: Date.now() / 1000,
     source: "feed",
     notice: null,
+    next_fetch_in_ms: null,
+    next_fetch_reason: null,
     receivedAtPerf: recordedAt,
   };
 }

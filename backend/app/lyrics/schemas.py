@@ -14,6 +14,9 @@ class LyricsResponse(BaseModel):
     manual: bool  # someone picked this match by hand
     cantonese: bool  # sung in Cantonese (guessed, or marked by a reader)
     romanization_lines: list[LyricLineSchema]  # Jyutping per line, same t; [] unless cantonese
+    # False: untimed lyrics (picked by hand, or a search/preview result). Each line's `t`
+    # is then its index, not a time; translation_lines is []. Shown static, scrolled by hand.
+    synced: bool
 
 
 class CantoneseRequest(BaseModel):
@@ -36,6 +39,7 @@ class CandidateSchema(BaseModel):
     duration_ms: int | None
     score: float
     selected: bool
+    synced: bool  # False: known to have only untimed lyrics (can still be picked)
 
 
 class SearchHit(BaseModel):
@@ -45,6 +49,7 @@ class SearchHit(BaseModel):
     artists: list[str]
     album: str | None
     duration_ms: int | None
+    synced: bool  # False: known to have only untimed lyrics
 
 
 class SearchResponse(BaseModel):

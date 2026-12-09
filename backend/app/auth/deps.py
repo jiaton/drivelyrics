@@ -19,6 +19,9 @@ def signed_in(response, token: str):
 
 
 def client_ip(request: Request) -> str:
+    """The visitor's address, for per-IP limits. drivelyrics.com is reached only through
+    the Cloudflare tunnel, which sets Cf-Connecting-Ip; the socket peer is the nginx
+    container (uvicorn trusts forwarded headers from 127.0.0.1 only), shared by everyone."""
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "")
 
 

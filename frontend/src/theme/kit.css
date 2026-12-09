@@ -1,0 +1,166 @@
+/*
+ * Mantine's baseline.css and global.css, scoped to kit roots (.kit: the KitRoot wrapper
+ * and every portal, see theme.ts). Unscoped, they restyle <body>, so loading one kit
+ * screen would change the lyrics screen (font, line height, background) until a reload.
+ * Neither file is imported; the component styles are class-scoped and imported one by one.
+ */
+.kit {
+  display: contents;
+  color-scheme: dark;
+  font-family: var(--mantine-font-family);
+  font-size: var(--mantine-font-size-md);
+  line-height: var(--mantine-line-height);
+  color: var(--mantine-color-text);
+  /* Account names, URLs and other unbroken strings can appear in any kit screen. */
+  overflow-wrap: anywhere;
+  -webkit-font-smoothing: var(--mantine-webkit-font-smoothing);
+  -moz-osx-font-smoothing: var(--mantine-moz-font-smoothing);
+}
+
+/* :where() keeps these at zero specificity, like the element selectors they replace,
+   so every Mantine class still wins over them. */
+:where(.kit) :where(input, button, textarea, select) {
+  font: inherit;
+}
+
+:where(.kit) :where(button, select) {
+  text-transform: none;
+}
+
+/* Keep literal newlines in commands while fitting each line to the available width. */
+.kit .mantine-Code-root[data-block] {
+  white-space: pre-wrap;
+}
+
+/* A kit page fills the screen and scrolls itself (the body never scrolls, see index.css). */
+.kit-page {
+  display: block;
+  height: 100%;
+  overflow-y: auto;
+  /* text on pages can be selected and copied (the body turns that off for the lyrics screen) */
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-overflow-scrolling: touch;
+  background-color: var(--mantine-color-body);
+}
+
+/* global.css's class rules, unchanged (they only match Mantine's own classes). */
+@media (prefers-reduced-motion: reduce) {
+  [data-respect-reduced-motion] [data-reduce-motion] {
+    transition: none;
+    animation: none;
+  }
+}
+[data-mantine-color-scheme="light"] .mantine-light-hidden {
+  display: none;
+}
+[data-mantine-color-scheme="dark"] .mantine-dark-hidden {
+  display: none;
+}
+.mantine-focus-auto:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+.mantine-focus-always:focus {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+.mantine-focus-never:focus {
+  outline: none;
+}
+.mantine-active:active {
+  transform: translateY(calc(0.0625rem * var(--mantine-scale)));
+}
+fieldset:disabled .mantine-active:active {
+  transform: none;
+}
+:where([dir="rtl"]) .mantine-rotate-rtl {
+  transform: rotate(180deg);
+}
+
+/* LyricsArea (components/ui): the hand-tuned lyrics engine inside a kit screen (search,
+   listen). It gets the lyrics screen's own base back (index.css body: font, color, no
+   line height) and fills the rest of the column, so LyricsView renders exactly as there. */
+.lyrics-area {
+  flex: 1;
+  min-height: 0;
+  font-family: var(--font-family);
+  font-size: medium;
+  line-height: normal;
+  color: var(--color-fg);
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+}
+
+/* PreviewLine (components/ui): the picker preview's lines; the one sung now (data-current,
+   set by the preview's ticker) in the theme's accent. Colour only: nothing reflows. */
+.preview-line .preview-line-time,
+.preview-line .preview-line-translation {
+  color: var(--mantine-color-dimmed);
+}
+.preview-line[data-current] .preview-line-time,
+.preview-line[data-current] .preview-line-text {
+  color: var(--mantine-primary-color-filled);
+}
+
+/* RoundButton (components/ui): /listen's big round start button, pulsing while it listens. */
+@keyframes kit-pulse {
+  50% {
+    opacity: 0.6;
+    transform: scale(0.96);
+  }
+}
+.round-button {
+  width: 160px;
+  height: 160px;
+}
+.round-button[data-busy] {
+  animation: kit-pulse 1.2s ease-in-out infinite;
+}
+
+/* QrCode (components/ui): the pairing QR on a white tile, as scanners like it. */
+.qr-code {
+  display: flex;
+  width: 120px;
+  height: 120px;
+  flex-shrink: 0;
+  padding: 6px;
+  border-radius: 12px;
+  background: #fff;
+}
+.qr-code svg {
+  width: 100%;
+  height: 100%;
+}
+
+.room-guest-code {
+  text-align: center;
+  font-family: var(--mantine-font-family-monospace);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  user-select: text;
+}
+
+/* RoomGuestPanel: under its button, right-aligned, above the lyrics. */
+.room-guest-panel-anchor {
+  position: relative;
+}
+
+.room-guest-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 300;
+}
+
+.room-guest-header {
+  border-bottom: 1px solid var(--mantine-color-dark-6);
+}
+
+.room-guest-lyrics {
+  --font-size-inactive: clamp(1.25rem, 3.15vw, 2.2rem);
+  --font-size-active: clamp(1.6rem, 4.1vw, 2.9rem);
+  --color-active: var(--mantine-color-dark-0);
+  --line-gap: clamp(0.85rem, 2.1vw, 1.7rem);
+  overflow-wrap: anywhere;
+}

@@ -3,6 +3,7 @@ import type { ClientNowPlaying, LyricLine } from "../types";
 import { computeActiveIndex } from "../lib/activeIndex";
 import { jyutpingSyllables } from "../lib/jyutping";
 import { FLING_EASING, SETTLE_EASING, SETTLE_MS, fling, releaseVelocity, rubberBand, type Sample } from "../lib/fling";
+import { WheelRest, handlesWheel, unRubberBand, wheelDeltaPx, wheelStep } from "../lib/wheel";
 import "./LyricsView.css";
 
 const TICK_MS = 200;
@@ -25,6 +26,12 @@ const STATIC_EDGE = 0.25; // static view: how far in from the top/bottom the fir
  * CSS transition, still no per-frame JS); past the first or last line the drag resists
  * and springs back. Touching during a glide stops it where it is.
  *
+ * A mouse wheel or trackpad scroll is the same manual mode (lib/wheel.ts): each wheel
+ * event moves the track at once (transition off, no fling — trackpads send their own
+ * inertia), through the same rubber-band; ~150 ms without one counts as the release
+ * (spring back, then the 5 s snap-back or onSettle). ctrl+wheel (zoom) and sideways
+ * scrolling are left to the browser.
+ *
  * Without `nowPlayingRef` (the search screen: no playback to follow) the view is static:
  * it opens at the top, nothing is highlighted, and it only moves when dragged.
  */
@@ -36,6 +43,7 @@ export function LyricsView({
   showJyutping,
   syncOffsetMs = 0,
   nowPlayingRef,
+  readPositionMs,
   onLineTap,
   onSettle,
 }: {
@@ -46,6 +54,8 @@ export function LyricsView({
   showJyutping: boolean;
   syncOffsetMs?: number; // positive = lines change earlier (preference "Lyrics timing")
   nowPlayingRef?: React.RefObject<ClientNowPlaying | null>;
+  /** A room supplies its own bounded, server-synchronized position. */
+  readPositionMs?: () => number | null;
   /** Following only: a tap on a line calls this (with the line) instead of snapping back
    *  to the current line — the listen screen's "the song is here now". */
   onLineTap?: (line: LyricLine) => void;
@@ -54,7 +64,7 @@ export function LyricsView({
    *  snap-back: the parent re-anchors its clock there instead. */
   onSettle?: (line: LyricLine) => void;
 }) {
-  const following = nowPlayingRef !== undefined;
+  const following = nowPlayingRef !== undefined || readPositionMs !== undefined;
   const syncOffsetRef = useRef(syncOffsetMs); // read by the tick; a change needs no restart
   syncOffsetRef.current = syncOffsetMs;
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -121,6 +131,10 @@ export function LyricsView({
 
   useEffect(() => {
     const computeCurrentIndex = () => {
+      if (readPositionMs) {
+        const position = readPositionMs();
+        return position === null ? -1 : computeActiveIndex(lines, position);
+      }
       const np = nowPlayingRef?.current;
       if (!np) return -1;
 
@@ -213,20 +227,68 @@ export function LyricsView({
       applyActiveIndex(computeCurrentIndex());
     };
 
-    const onPointerDown = (e: PointerEvent) => {
+    /** Freeze wherever a glide (a fling, a spring-back or the line-to-line transition) has got to. */
+    const freeze = () => {
       const track = trackRef.current;
-      const wasGliding = performance.now() < glidingUntilRef.current;
       glidingUntilRef.current = 0;
-      // Freeze wherever a glide (a fling or the line-to-line transition) has got to.
-      if (track) {
-        const shown = getComputedStyle(track).transform;
-        if (shown && shown !== "none") currentOffsetRef.current = new DOMMatrixReadOnly(shown).m42;
-        moveTo(currentOffsetRef.current, "none");
+      if (!track) return;
+      const shown = getComputedStyle(track).transform;
+      if (shown && shown !== "none") currentOffsetRef.current = new DOMMatrixReadOnly(shown).m42;
+      moveTo(currentOffsetRef.current, "none");
+    };
+
+    /** A drag let go or a wheel come to rest, `glideMs` before the track stops moving. */
+    const released = (glideMs: number) => {
+      glidingUntilRef.current = glideMs ? performance.now() + glideMs : 0;
+      if (onSettleRef.current) {
+        const resting = lineAt(currentOffsetRef.current); // where the glide will stop
+        if (resting) onSettleRef.current(resting);
+        if (following) resetToAuto();
+        return;
       }
+      if (following) scheduleResetTimer(glideMs); // 5s after it comes to rest, back to the current line
+    };
+
+    /** Past the first or last line: spring back. Returns how long that takes. */
+    const springBack = () => {
+      const { min, max } = bounds();
+      const offset = currentOffsetRef.current;
+      if (offset <= max && offset >= min) return 0;
+      moveTo(offset > max ? max : min, `transform ${SETTLE_MS}ms ${SETTLE_EASING}`);
+      return SETTLE_MS;
+    };
+
+    // Wheel / trackpad: one gesture runs from its first event until WHEEL_REST_MS after
+    // its last. `wheelRaw` is the unresisted offset (the rubber-band is applied on top).
+    let wheelRaw = 0;
+    const wheelRest = new WheelRest(() => released(springBack()));
+
+    const onWheel = (e: WheelEvent) => {
+      if (!handlesWheel(e)) return; // zoom, sideways: the browser's
+      e.preventDefault(); // the page must not scroll as well
+      if (draggingRef.current) return;
+      const height = viewportRef.current?.clientHeight || 800;
+      const { min, max } = bounds();
+      if (!wheelRest.active) {
+        freeze();
+        isManualRef.current = true;
+        wheelRaw = unRubberBand(currentOffsetRef.current, min, max, height);
+      }
+      clearResetTimer(); // a new wheel event restarts the 5 s from its rest
+      const step = wheelStep(wheelRaw, wheelDeltaPx(e, height), min, max, height);
+      wheelRaw = step.raw;
+      moveTo(step.shown, "none");
+      wheelRest.push();
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      // A touch during a glide or a wheel scroll is a scroll gesture, not "back to the current line".
+      const wasGliding = performance.now() < glidingUntilRef.current || wheelRest.active;
+      wheelRest.cancel(); // the drag takes over; its release settles
+      freeze();
       const lineEl = (e.target as Element).closest?.(".lyrics-line");
       tappedLineRef.current = lineEl ? lineElsRef.current.indexOf(lineEl as HTMLDivElement) : -1;
       draggingRef.current = true;
-      // A tap that stops a glide is a scroll gesture, not "back to the current line".
       dragMovedRef.current = wasGliding;
       dragStartYRef.current = e.clientY;
       dragStartOffsetRef.current = currentOffsetRef.current;
@@ -257,27 +319,16 @@ export function LyricsView({
         if (following) resetToAuto(); // tap — back to following (from the tapped line, if it moved the clock)
         return;
       }
-      const { min, max } = bounds();
-      const offset = currentOffsetRef.current;
-      let glideMs = 0;
-      if (offset > max || offset < min) {
-        moveTo(offset > max ? max : min, `transform ${SETTLE_MS}ms ${SETTLE_EASING}`); // spring back
-        glideMs = SETTLE_MS;
-      } else {
-        const glide = fling(offset, releaseVelocity(samplesRef.current, e.timeStamp), min, max);
+      let glideMs = springBack();
+      if (!glideMs) {
+        const { min, max } = bounds();
+        const glide = fling(currentOffsetRef.current, releaseVelocity(samplesRef.current, e.timeStamp), min, max);
         if (glide) {
           moveTo(glide.target, `transform ${glide.durationMs}ms ${FLING_EASING}`);
           glideMs = glide.durationMs;
         }
       }
-      glidingUntilRef.current = glideMs ? performance.now() + glideMs : 0;
-      if (onSettleRef.current) {
-        const resting = lineAt(currentOffsetRef.current); // where the glide will stop
-        if (resting) onSettleRef.current(resting);
-        if (following) resetToAuto();
-        return;
-      }
-      if (following) scheduleResetTimer(glideMs); // real drag — 5s after it comes to rest, back to the current line
+      released(glideMs);
     };
 
     const viewport = viewportRef.current;
@@ -285,18 +336,21 @@ export function LyricsView({
     viewport?.addEventListener("pointermove", onPointerMove);
     viewport?.addEventListener("pointerup", endDrag);
     viewport?.addEventListener("pointercancel", endDrag);
+    viewport?.addEventListener("wheel", onWheel, { passive: false });
 
     tick();
     const id = window.setInterval(tick, TICK_MS);
     return () => {
       window.clearInterval(id);
       clearResetTimer();
+      wheelRest.cancel();
+      viewport?.removeEventListener("wheel", onWheel);
       viewport?.removeEventListener("pointerdown", onPointerDown);
       viewport?.removeEventListener("pointermove", onPointerMove);
       viewport?.removeEventListener("pointerup", endDrag);
       viewport?.removeEventListener("pointercancel", endDrag);
     };
-  }, [lines, nowPlayingRef, following]);
+  }, [lines, nowPlayingRef, readPositionMs, following]);
 
   if (lines.length === 0) {
     return (

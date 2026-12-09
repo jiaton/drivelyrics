@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button } from "../../../components/ui/Button";
-import { Page } from "../../../components/ui/Page";
-import { Toggle } from "../../../components/ui/Toggle";
+import { Button, Code, Group, Switch, Text } from "@mantine/core";
+import { PageShell } from "../../../components/shared/PageShell";
 import { fill } from "../../../i18n/rich";
 import { useI18n } from "../../../i18n";
 import { api } from "../../../lib/api";
@@ -36,11 +35,10 @@ export function LinkApprove({ me, onSignedIn }: { me: Me; onSignedIn: () => void
   if (!me.user) {
     const here = `/link?code=${encodeURIComponent(code)}`;
     return (
-      <Page>
-        <h1 style={{ margin: 0 }}>{tl.title}</h1>
-        <p style={{ margin: 0, color: "var(--color-fg-dim)", lineHeight: 1.5 }}>{tl.needSignIn}</p>
+      <PageShell title={tl.title}>
+        <Text c="dimmed">{tl.needSignIn}</Text>
         <SignInOptions me={me} next={here} onSignedIn={onSignedIn} />
-      </Page>
+      </PageShell>
     );
   }
 
@@ -63,34 +61,38 @@ export function LinkApprove({ me, onSignedIn }: { me: Me; onSignedIn: () => void
 
   const name = info?.client_name ?? "";
   return (
-    <Page>
-      <h1 style={{ margin: 0 }}>{name ? fill(tl.titleNamed, { name }) : tl.title}</h1>
-      {state === "loading" ? <p style={{ margin: 0, color: "var(--color-fg-dim)" }}>…</p> : null}
-      {state === "gone" ? <p style={{ margin: 0, lineHeight: 1.5 }}>{tl.expired}</p> : null}
-      {state === "approved" ? <p style={{ margin: 0, fontSize: "1.2rem", lineHeight: 1.5 }}>{fill(tl.done, { name })}</p> : null}
-      {state === "denied" ? <p style={{ margin: 0, lineHeight: 1.5 }}>{tl.deniedDone}</p> : null}
+    <PageShell title={name ? fill(tl.titleNamed, { name }) : tl.title}>
+      {state === "loading" ? <Text c="dimmed">…</Text> : null}
+      {state === "gone" ? <Text>{tl.expired}</Text> : null}
+      {state === "approved" ? <Text size="lg">{fill(tl.done, { name })}</Text> : null}
+      {state === "denied" ? <Text>{tl.deniedDone}</Text> : null}
       {state === "ready" || state === "busy" || state === "error" ? (
         <>
-          <p style={{ margin: 0, lineHeight: 1.55 }}>
-            {fill(tl.intro, { name })} <b>{me.user.email}</b>
-          </p>
-          <p style={{ margin: 0, color: "var(--color-fg-dim)", lineHeight: 1.55 }}>{tl.scope}</p>
-          <p style={{ margin: 0 }}>{tl.codeCheck}</p>
-          <p style={{ margin: 0, fontFamily: "monospace", fontSize: "1.6rem", fontWeight: 700, letterSpacing: "0.12em", whiteSpace: "nowrap" }}>
-            {info?.code}
-          </p>
-          <Toggle label={tl.useFeed} checked={useFeed} onChange={setUseFeed} />
-          {state === "error" ? <p style={{ margin: 0, color: "var(--color-error)" }}>{message === "code not found or expired" ? tl.expired : message}</p> : null}
-          <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-            <Button onClick={() => decide(true)} disabled={state === "busy"}>
+          <Text>
+            {fill(tl.intro, { name })}{" "}
+            <Text span fw={600}>
+              {me.user.email}
+            </Text>
+          </Text>
+          <Text c="dimmed">{tl.scope}</Text>
+          <Text>{tl.codeCheck}</Text>
+          <Group>
+            <Code fz="xl" fw={700}>
+              {info?.code}
+            </Code>
+          </Group>
+          <Switch label={tl.useFeed} checked={useFeed} onChange={(e) => setUseFeed(e.currentTarget.checked)} />
+          {state === "error" ? <Text c="red">{message === "code not found or expired" ? tl.expired : message}</Text> : null}
+          <Group>
+            <Button onClick={() => decide(true)} loading={state === "busy"}>
               {tl.approve}
             </Button>
-            <Button variant="ghost" onClick={() => decide(false)} disabled={state === "busy"}>
+            <Button variant="subtle" color="gray" onClick={() => decide(false)} disabled={state === "busy"}>
               {tl.deny}
             </Button>
-          </div>
+          </Group>
         </>
       ) : null}
-    </Page>
+    </PageShell>
   );
 }
