@@ -143,7 +143,7 @@ export function SearchScreen() {
   const label = (source: string) => t.app.sourceNames[source] ?? source;
 
   if (song) {
-    // Synced lyrics can follow, which adds "Start room": take the two-row phone layout
+    // Synced lyrics can follow, which adds "Share lyrics" (the room button): take the two-row phone layout
     // from the start, so a tap that starts play-along doesn't move the lyrics.
     const crowded = following || roomExists || !!lyrics?.synced;
     // The follow state has one slot under the header, always a chip's height: the hint

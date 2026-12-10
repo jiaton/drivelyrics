@@ -34,24 +34,24 @@ const GAP_MS = 5_000; // line 2 → line 3; line 3 then stays 65 s, long enough 
 
 const re = (en, zh) => new RegExp(`^(?:${en}|${zh})$`, "i");
 const L = {
-  startRoom: re("Start room", "开启房间"),
+  startRoom: re("Share lyrics", "共享歌词"),
   stop: re("Stop following", "停止跟随|停止同步"),
-  join: re("Join a room", "加入房间"),
-  joinRoom: re("Join room", "进入房间"),
-  code: re("Room code", "房间码"),
+  join: re("Join shared lyrics", "加入共享歌词"),
+  joinRoom: re("Join", "加入共享"),
+  code: re("Share code", "共享码"),
   alias: re("Name to share.*", "分享名称.*"),
   done: re("Done", "完成"),
   results: re("Results", "结果"),
-  endRoom: re("End room", "结束房间"),
+  endRoom: re("Stop sharing", "结束共享"),
   rotate: re("Create new code", "生成新码"),
-  ended: re("This room has ended", "房间已结束"),
-  invalid: re("Check the room code and try again\\.", "请检查房间码后重试。"),
+  ended: re("Sharing has ended", "共享已结束"),
+  invalid: re("Check the share code and try again\\.", "请检查共享码后重试。"),
   timing: re("Lyrics timing", "歌词时序"),
   earlier: re("Advance by 0.25 seconds", "提前 0.25 秒"),
   display: re("Display settings", "显示设置"),
   translation: re("Translation", "翻译"),
   close: re("Close", "关闭"),
-  roomPill: /^(Room|房间) · \d+$/,
+  roomPill: /^(Sharing|共享中) · \d+$/,
 };
 
 async function ok(response) {
@@ -124,7 +124,7 @@ async function restartBackend(guests) {
     await new Promise((r) => setTimeout(r, 100));
   }
   // Guests noticed the drop (heartbeat watchdog or a refused reconnect) and came back.
-  for (const g of guests) await g.getByText(re("Reconnecting to the room…", "正在重新连接房间…")).or(active(g)).first().waitFor();
+  for (const g of guests) await g.getByText(re("Reconnecting…", "正在重新连接…")).or(active(g)).first().waitFor();
 }
 
 async function flow({ name, lang, hostDevice, typedDevice, linkDevice, full, browsers }) {
@@ -153,7 +153,7 @@ async function flow({ name, lang, hostDevice, typedDevice, linkDevice, full, bro
     await shot(host, `host-invite-${tag(hostDevice)}`);
     await sheet.getByRole("button", { name: L.done }).click();
 
-    // Guest 1: landing → "Join a room" → types the code (lower case, hyphen).
+    // Guest 1: landing → "Join shared lyrics" → types the code (lower case, hyphen).
     await typed.goto(url("/"));
     const joinLink = typed.getByRole("link", { name: L.join });
     await joinLink.waitFor();
@@ -175,7 +175,7 @@ async function flow({ name, lang, hostDevice, typedDevice, linkDevice, full, bro
     await activeIs(linked, HARBOR[2]);
     assert.equal(new URL(linked.url()).pathname, "/r");
     await linked.getByText(/Mika.* · 2$/).first().waitFor();
-    await host.getByRole("button", { name: re("Room · 2", "房间 · 2") }).waitFor();
+    await host.getByRole("button", { name: re("Sharing · 2", "共享中 · 2") }).waitFor();
     await fits(typed, `${name} guest live`);
     await fits(linked, `${name} guest live`);
     await shot(typed, `guest-live-${tag(typedDevice)}`);
@@ -242,9 +242,9 @@ async function flow({ name, lang, hostDevice, typedDevice, linkDevice, full, bro
         await newcomer.goto(url(`/r/${code}`));
         await activeIs(newcomer, FERRY[2], 30_000);
         await Promise.all([activeIs(typed, FERRY[2], 30_000), activeIs(linked, FERRY[2], 30_000)]);
-        await host.getByRole("button", { name: re("Room · 3", "房间 · 3") }).waitFor({ timeout: 30_000 });
+        await host.getByRole("button", { name: re("Sharing · 3", "共享中 · 3") }).waitFor({ timeout: 30_000 });
         await newcomer.close();
-        await host.getByRole("button", { name: re("Room · 2", "房间 · 2") }).waitFor({ timeout: 30_000 });
+        await host.getByRole("button", { name: re("Sharing · 2", "共享中 · 2") }).waitFor({ timeout: 30_000 });
         // The host still controls the room: a line locked now reaches the guests (an
         // outage longer than the lease used to leave the host silently without control).
         await lock(host, FERRY[1]);

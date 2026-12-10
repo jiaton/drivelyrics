@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.nowplaying.schemas import Source
 
@@ -76,8 +76,19 @@ class RoomPresentationUpdate(RoomFence):
 
 
 class RoomLeaseRequest(BaseModel):
+    """`generation`: renew this tab's lease. Neither: take a lease nobody holds.
+    `takeover`: the owner taps "Take over here" — take it even from another tab or
+    device that still holds it (its next write is refused: the generation moves on)."""
+
     tab_id: TabId
     generation: Counter | None = None
+    takeover: bool = False
+
+    @model_validator(mode="after")
+    def _one_intent(self):
+        if self.takeover and self.generation is not None:
+            raise ValueError("a takeover carries no generation")
+        return self
 
 
 class RoomLease(BaseModel):

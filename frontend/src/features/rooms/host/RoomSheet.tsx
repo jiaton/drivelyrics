@@ -134,9 +134,7 @@ export function RoomSheet() {
           {!room.lease ? (
             <Alert variant="light" color="gray" radius="md">
               {room.can_resume ? copy.resumeHint : copy.controlledElsewhere}
-              {room.can_resume ? (
-                <Group mt="xs"><Button size="sm" loading={busy} onClick={() => void controller.resume()}>{copy.resume}</Button></Group>
-              ) : null}
+              <Group mt="xs"><Button size="sm" loading={busy} onClick={() => void controller.takeOver()}>{copy.takeOver}</Button></Group>
             </Alert>
           ) : null}
           {code && link ? (
@@ -165,7 +163,7 @@ export function RoomSheet() {
               </Group>
             </>
           ) : (
-            <Text size="sm" c="dimmed">{copy.missingCode}</Text>
+            <Text size="sm" c="dimmed">{room.lease ? copy.missingCode : copy.missingCodeObserver}</Text>
           )}
           {error}
           <Divider />

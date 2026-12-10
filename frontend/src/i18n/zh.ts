@@ -48,8 +48,8 @@ export const zh: Dictionary = {
     code: "看代码",
     items: [
       { title: "登录：只拿邮箱和名字", body: "Google 或 GitHub 只用来登录：不碰联系人、云端硬盘、代码仓库和头像。也可以都不用，收一封邮件验证码登录。", code: "backend/app/auth/adapter.py" },
-      { title: "Spotify：只读正在播放", body: "只读当前这首歌和播放进度，而且只在 DriveLyrics 页面打开时读取（你自己的页面，或你开的房间）。你放过的歌一首都不存。你的应用密钥和令牌都加密保存。", code: "backend/app/spotify/adapter.py" },
-      { title: "你的车：从不碰它的钥匙", body: "用 Home Assistant 时，车的账号留在你自己家里。DriveLyrics 只在页面打开时（你自己的页面，或你开的房间）请求更新，拿到的结果只放在内存里，从不写进磁盘。", code: "backend/app/feed/service.py" },
+      { title: "Spotify：只读正在播放", body: "只读当前这首歌和播放进度，而且只在 DriveLyrics 页面打开时读取（你自己的页面，或在跟看你共享歌词的页面）。你放过的歌一首都不存。你的应用密钥和令牌都加密保存。", code: "backend/app/spotify/adapter.py" },
+      { title: "你的车：从不碰它的钥匙", body: "用 Home Assistant 时，车的账号留在你自己家里。DriveLyrics 只在页面打开时（你自己的页面，或在跟看你共享歌词的页面）请求更新，拿到的结果只放在内存里，从不写进磁盘。", code: "backend/app/feed/service.py" },
       { title: "没有广告，没有追踪", body: "没有统计分析，没有第三方脚本。唯一的 cookie 只用来保持登录。", code: "frontend/index.html" },
       { title: "开源", body: "每一行代码都公开——网站（AGPL）和 Home Assistant 集成（MIT）——以上这些你都可以自己核实。", code: "" },
       { title: "随时删除", body: "设置里一个按钮，就能删除账号和所有相关数据。", code: "backend/app/account/service.py" },
@@ -163,7 +163,7 @@ export const zh: Dictionary = {
         h: "存放在哪里、保存多久",
         p: [
           "数据保存在美国一台私人运营的服务器上，保存到你删除账号为止。",
-          "随时可以在设置里删除账号：账号、Spotify 凭据和令牌、推送通道的密钥和设置、显示设置、登录会话和你的房间会立即删除。你做过的歌词纠正会保留，但不再与你关联。",
+          "随时可以在设置里删除账号：账号、Spotify 凭据和令牌、推送通道的密钥和设置、显示设置、登录会话和你的歌词共享会立即删除。你做过的歌词纠正会保留，但不再与你关联。",
           "你也可以在 spotify.com/account/apps、myaccount.google.com/permissions 和 github.com/settings/applications 撤销授权。",
         ],
       },
@@ -173,7 +173,7 @@ export const zh: Dictionary = {
     back: "返回",
   },
   app: {
-    roomCount: "房间 · {count}", // the lyrics screen's room pill; the rest of rooms' text is in features/rooms/i18n.ts
+    roomCount: "共享中 · {count}", // the lyrics screen's room pill; the rest of rooms' text is in features/rooms/i18n.ts
     devices: {
       title: "已登录的设备",
       intro: "所有登录着你账号的浏览器。退出某一台，它的登录立刻失效。",

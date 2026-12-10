@@ -32,6 +32,10 @@ def post(client, path, body):
     return client.post(BASE + path, json=body, headers=ORIGIN)
 
 
+def patch(client, body):
+    return client.patch(BASE + "/current/presentation", json=body, headers=ORIGIN)
+
+
 def fence(invite, sequence=1, tab=TAB):
     return {"tab_id": tab, "generation": invite["room"]["lease"]["generation"], "sequence": sequence}
 
@@ -109,6 +113,54 @@ def test_expired_lease_takeover_and_session_logout(app_client, monkeypatch):
     assert post(host, "/current/rotate", fence(invite, 2)).status_code == 409
     replacement.post("/api/auth/logout")
     assert post(replacement, "/current/rotate", {"tab_id": OTHER_TAB, "generation": taken["lease"]["generation"], "sequence": 1}).status_code == 401
+
+
+def test_owner_takes_over_a_running_lease_by_a_tap(app_client, monkeypatch):
+    host, phone, other, guest = (app_client() for _ in range(4))
+    for client, email in [(host, "room-takeover@example.com"), (phone, "room-takeover@example.com"),
+                          (other, "room-takeover-other@example.com")]:
+        sign_in(client, email)
+    invite = start(host)
+    old = fence(invite)["generation"]
+    grant = guest.post(BASE + "/join", json={"code": invite["code"]}).json()["grant"]
+    takeover = {"tab_id": OTHER_TAB, "takeover": True}
+
+    # Refused: cross-origin, a guest's grant or no session, another account, a takeover with a generation.
+    assert phone.post(BASE + "/current/lease", json=takeover).status_code == 403
+    assert guest.post(BASE + "/current/lease", json=takeover, headers={**ORIGIN, **bearer(grant)}).status_code == 401
+    assert app_client().post(BASE + "/current/lease", json=takeover, headers=ORIGIN).status_code == 401
+    assert post(other, "/current/lease", takeover).status_code == 404
+    assert post(phone, "/current/lease", {**takeover, "generation": old}).status_code == 422
+    assert post(phone, "/current/lease", {"tab_id": OTHER_TAB}).status_code == 409  # no takeover: still held
+    assert host.get(BASE + "/current", params={"tab_id": TAB}).json()["lease"]["generation"] == old
+
+    taken = post(phone, "/current/lease", takeover)
+    assert taken.status_code == 200
+    lease = taken.json()["lease"]
+    assert lease["generation"] == old + 1 and lease["sequence"] == 0
+    assert patch(phone, {
+        "tab_id": OTHER_TAB, "generation": lease["generation"], "sequence": 1, "presentation": WAITING,
+    }).status_code == 200
+
+    # The old holder learns it from its status poll, and its renewal and writes are refused.
+    seen = host.get(BASE + "/current", params={"tab_id": TAB}).json()
+    assert seen["lease"] is None and seen["can_resume"] is False
+    assert post(host, "/current/lease", {"tab_id": TAB, "generation": old}).status_code == 409
+    assert patch(host, {**fence(invite, 5), "presentation": WAITING}).status_code == 409
+    assert post(host, "/current/rotate", fence(invite, 6)).status_code == 409
+    assert host.request("DELETE", BASE + "/current", json=fence(invite, 7), headers=ORIGIN).status_code == 409
+    # Even after the new lease ran out, the old generation stays refused.
+    clock = lease["expires_at_ms"] + 1
+    monkeypatch.setattr(store, "now_ms", lambda: clock)
+    assert post(host, "/current/lease", {"tab_id": TAB, "generation": old}).status_code == 409
+
+    # The first screen takes it back by a tap; the phone is the observer now.
+    back = post(host, "/current/lease", {"tab_id": TAB, "takeover": True}).json()["lease"]
+    assert back["generation"] == old + 2
+    assert post(phone, "/current/lease", {"tab_id": OTHER_TAB, "generation": lease["generation"]}).status_code == 409
+    # A takeover by the holder itself is a plain renewal.
+    again = post(host, "/current/lease", {"tab_id": TAB, "takeover": True}).json()["lease"]
+    assert again["generation"] == back["generation"]
 
 
 def test_join_miss_budget_and_validation_does_not_echo_secret(app_client, monkeypatch):

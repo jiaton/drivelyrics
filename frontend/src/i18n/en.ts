@@ -56,8 +56,8 @@ export const en = {
     // `code`: a path in the public repo ("" is the repo itself).
     items: [
       { title: "Sign-in: email and name only", body: "Google or GitHub is used purely to sign you in: no contacts, no Drive, no repositories, no profile picture. Or skip both and use a code sent to your email.", code: "backend/app/auth/adapter.py" },
-      { title: "Spotify: only what's playing", body: "Read-only: the current song and position, and only while a DriveLyrics screen is open — yours, or a room you share. Nothing you play is saved. Your app secret and tokens are stored encrypted.", code: "backend/app/spotify/adapter.py" },
-      { title: "Your car: never its keys", body: "With Home Assistant, your car's account stays in your home. DriveLyrics asks for an update only while a screen is open (yours, or a room you share), and keeps the answer in memory — never on disk.", code: "backend/app/feed/service.py" },
+      { title: "Spotify: only what's playing", body: "Read-only: the current song and position, and only while a DriveLyrics screen is open — yours, or one following lyrics you share. Nothing you play is saved. Your app secret and tokens are stored encrypted.", code: "backend/app/spotify/adapter.py" },
+      { title: "Your car: never its keys", body: "With Home Assistant, your car's account stays in your home. DriveLyrics asks for an update only while a screen is open (yours, or one following lyrics you share), and keeps the answer in memory — never on disk.", code: "backend/app/feed/service.py" },
       { title: "No ads, no tracking", body: "No analytics, no third-party scripts. The only cookie keeps you signed in.", code: "frontend/index.html" },
       { title: "Open source", body: "Every line is public — the site (AGPL) and the Home Assistant integration (MIT) — so you can check all of this yourself.", code: "" },
       { title: "Delete anytime", body: "One button in Settings removes your account and everything tied to it.", code: "backend/app/account/service.py" },
@@ -171,7 +171,7 @@ export const en = {
         h: "Where and how long",
         p: [
           "Data is kept on a privately operated server in the United States for as long as your account exists.",
-          "Delete your account in Settings at any time: your account, Spotify credentials and tokens, now-playing feed tokens and settings, preferences, sessions and your room are removed immediately. Lyric fixes you made stay, no longer linked to you.",
+          "Delete your account in Settings at any time: your account, Spotify credentials and tokens, now-playing feed tokens and settings, preferences, sessions and your shared lyrics are removed immediately. Lyric fixes you made stay, no longer linked to you.",
           "You can also revoke access at spotify.com/account/apps, myaccount.google.com/permissions and github.com/settings/applications.",
         ],
       },
@@ -181,7 +181,7 @@ export const en = {
     back: "Back",
   },
   app: {
-    roomCount: "Room · {count}", // the lyrics screen's room pill; the rest of rooms' text is in features/rooms/i18n.ts
+    roomCount: "Sharing · {count}", // the lyrics screen's room pill; the rest of rooms' text is in features/rooms/i18n.ts
     devices: {
       title: "Signed-in devices",
       intro: "Every browser signed in to your account. Signing one out ends its session at once.",

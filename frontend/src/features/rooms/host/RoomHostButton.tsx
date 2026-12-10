@@ -12,7 +12,8 @@ export function RoomHostButton({ canStart = false, onOpen }: { canStart?: boolea
   const room = useRoomText().host;
   if (!controller || (count === null && !canStart)) return null;
   return (
-    <Button size="sm" leftSection={<IconUsers size={16} />} onClick={() => {
+    // Never squeezed: in a crowded header (Listen on a 320 px phone) the title gives way, not "Sharing · 3".
+    <Button size="sm" flex="none" leftSection={<IconUsers size={16} />} onClick={() => {
       controller.open();
       onOpen?.();
     }}>

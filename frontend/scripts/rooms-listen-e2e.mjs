@@ -50,9 +50,9 @@ try {
   await host.getByRole("button", { name: "Listen", exact: true }).click();
   await host.locator(".lyrics-line.active").waitFor({ timeout: 30_000 });
 
-  await host.getByRole("button", { name: "Start room" }).click();
+  await host.getByRole("button", { name: "Share lyrics" }).click();
   const sheet = host.getByRole("dialog");
-  await sheet.getByRole("button", { name: "Start room" }).click();
+  await sheet.getByRole("button", { name: "Share lyrics" }).click();
   const code = (await sheet.getByText(/^[2-9A-Z]{3} [2-9A-Z]{3}$/).textContent()).replace(" ", "");
   await sheet.getByRole("button", { name: "Done" }).click();
 

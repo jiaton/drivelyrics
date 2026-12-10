@@ -4514,13 +4514,19 @@
               }
             ],
             "title": "Generation"
+          },
+          "takeover": {
+            "type": "boolean",
+            "title": "Takeover",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "tab_id"
         ],
-        "title": "RoomLeaseRequest"
+        "title": "RoomLeaseRequest",
+        "description": "`generation`: renew this tab's lease. Neither: take a lease nobody holds.\n`takeover`: the owner taps \"Take over here\" — take it even from another tab or\ndevice that still holds it (its next write is refused: the generation moves on)."
       },
       "RoomListen": {
         "properties": {

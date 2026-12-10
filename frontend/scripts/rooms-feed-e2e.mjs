@@ -50,18 +50,18 @@ try {
   await activeText(host, HARBOR[0]).waitFor();
 
   await host.getByRole("button", { name: "Open settings" }).click();
-  await host.getByRole("dialog").getByRole("button", { name: "Start room" }).click();
+  await host.getByRole("dialog").getByRole("button", { name: "Share lyrics" }).click();
   const sheet = host.getByRole("dialog");
-  await sheet.getByRole("button", { name: "Start room" }).click();
+  await sheet.getByRole("button", { name: "Share lyrics" }).click();
   const code = (await sheet.getByText(/^[2-9A-Z]{3} [2-9A-Z]{3}$/).textContent()).replace(" ", "");
   await sheet.getByRole("button", { name: "Done" }).click();
-  await host.getByRole("button", { name: "Room · 0" }).waitFor();
+  await host.getByRole("button", { name: "Sharing · 0" }).waitFor();
 
   const guest = await (await browsers[1].newContext({ viewport: { width: 390, height: 844 }, isMobile: true })).newPage();
   guest.on("pageerror", (e) => errors.push(e.message));
   await guest.goto(url(`/r/${code}`));
   await activeText(guest, HARBOR[0]).waitFor();
-  await host.getByRole("button", { name: "Room · 1" }).waitFor();
+  await host.getByRole("button", { name: "Sharing · 1" }).waitFor();
 
   // A seek, pushed: both go to line 2, then change line together.
   await push({ title: "Harbor Lanterns", position_ms: 21_000 });

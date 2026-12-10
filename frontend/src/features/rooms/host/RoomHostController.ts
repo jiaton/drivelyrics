@@ -141,7 +141,7 @@ export class RoomHostController {
         // it) and nobody took over: renew it as the same tab — the server checks the
         // generation — instead of silently no longer sharing what this screen shows.
         await this.mutate(async () => {
-          const body: Schema<"RoomLeaseRequest"> = { tab_id: await hostTab(), generation: held.generation };
+          const body: Schema<"RoomLeaseRequest"> = { tab_id: await hostTab(), generation: held.generation, takeover: false };
           const next = await this.request<RoomStatus>(`${CURRENT}/lease`, "POST", body);
           this.renewedAt = performance.now();
           this.accept(next);
@@ -151,7 +151,7 @@ export class RoomHostController {
       this.accept(room);
       if (room?.lease && performance.now() - this.renewedAt >= RENEW_MS) {
         await this.mutate(async () => {
-          const body: Schema<"RoomLeaseRequest"> = { tab_id: await hostTab(), generation: room.lease!.generation };
+          const body: Schema<"RoomLeaseRequest"> = { tab_id: await hostTab(), generation: room.lease!.generation, takeover: false };
           const next = await this.request<RoomStatus>(`${CURRENT}/lease`, "POST", body);
           this.renewedAt = performance.now();
           this.accept(next);
@@ -174,10 +174,18 @@ export class RoomHostController {
         await run();
         return true;
       } catch (error) {
+        let lost = false;
         if (error instanceof ApiError && [404, 409, 410].includes(error.status)) {
-          try { this.accept(await this.status()); } catch { /* retry on the usual schedule */ }
+          const held = this.view.room?.lease;
+          try {
+            const room = await this.status();
+            // Another screen of the owner's took over (or the lease is gone): this tab is
+            // an observer now, which the sheet shows with "Take over here" — not an error.
+            lost = error.status === 409 && !!held && !!room && !room.lease;
+            this.accept(room);
+          } catch { /* retry on the usual schedule */ }
         }
-        if (this.interactive || !retryable(error)) this.change({ problem: true });
+        if (this.interactive || (!retryable(error) && !lost)) this.change({ problem: true });
         return false;
       } finally {
         this.task = undefined;
@@ -244,9 +252,15 @@ export class RoomHostController {
     });
   };
 
-  resume = async () => {
+  /**
+   * "Take over here": only ever on a tap. Takes the lease even while another tab or
+   * device of the owner's still holds it (that one becomes an observer at its next
+   * status poll or write); nothing in this class calls it by itself, so two screens
+   * never pass the room back and forth.
+   */
+  takeOver = async () => {
     await this.act(async () => {
-      const body: Schema<"RoomLeaseRequest"> = { tab_id: await hostTab() };
+      const body: Schema<"RoomLeaseRequest"> = { tab_id: await hostTab(), takeover: true };
       this.accept(await this.request<RoomStatus>(`${CURRENT}/lease`, "POST", body));
     });
   };

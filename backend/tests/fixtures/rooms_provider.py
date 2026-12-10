@@ -1,7 +1,9 @@
 """Loopback-only lyrics provider for the rooms and lyrics-wheel browser tests.
 
 A search whose keywords mention "wheel" gets two long songs instead (the wheel test
-scrolls them): one timed, one without timing."""
+scrolls them): one timed, one without timing. One mentioning "cantonese" gets an
+invented Cantonese song with an English translation (both Translation and Jyutping
+chips on the search screen, for the header width checks)."""
 
 import argparse
 import json
@@ -21,7 +23,10 @@ WHEEL_SONGS = [
     {"id": 404, "name": "Plain Wheel Song", "artists": [{"name": "Paper Boats"}], "duration": 120_000},
 ]
 WHEEL_LINES = [f"Lantern line {n}" for n in range(1, 25)]  # cues every 4 s from 1 s
+CANTONESE_SONGS = [{"id": 505, "name": "海港燈籠", "artists": [{"name": "紙船樂隊"}], "duration": 120_000}]
+LYRICS["505"] = ["佢嘅燈籠仲未熄", "我哋行咗好遠", "冇人知海港幾深", "燈光照返屋企"]
 TRANSLATIONS = {
+    "505": ["Their lanterns are still lit", "We have walked a long way", "Nobody knows how deep the harbour is", "The lights shine us home"],
     "101": ["蓝灯笼亮起来", "纸船转过弯", "灯光越过海湾", "港口还未入睡"],
     "202": ["晚班渡轮出发", "岸边亮起灯笼", "我们一起数灯光", "又一艘船回来了"],
 }
@@ -36,6 +41,9 @@ def fixture(path: str) -> tuple[int, object]:
     params = parse_qs(url.query)
     if url.path == "/search":
         wheel = "wheel" in params.get("keywords", [""])[0].lower()
+        keywords = params.get("keywords", [""])[0].lower()
+        if "cantonese" in keywords:
+            return 200, {"result": {"songs": CANTONESE_SONGS}}
         return 200, {"result": {"songs": WHEEL_SONGS if wheel else SONGS}}
     if url.path == "/api/search":
         return 200, []

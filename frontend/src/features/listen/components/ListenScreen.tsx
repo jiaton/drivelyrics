@@ -190,7 +190,8 @@ export function ListenScreen() {
   if (view === "setup" && key) {
     return (
       <Stack gap={0}>
-        <Group px="md" py="sm" gap="sm" wrap="nowrap">
+        {/* Wraps rather than squeezing the buttons: with "Sharing · 3" a 320 px phone has no room for all. */}
+        <Group px="md" py="sm" gap="sm">
           {exit}
           <Text c="dimmed" size="sm" truncate flex={1}>
             {tl.title}
@@ -214,7 +215,8 @@ export function ListenScreen() {
     const message = view === "unsupported" ? tl.unsupported : view === "denied" ? tl.denied : null;
     return (
       <Stack h="100%" gap={0}>
-        <Group px="md" py="sm" gap="sm" wrap="nowrap">
+        {/* Wraps rather than squeezing the buttons: with "Sharing · 3" a 320 px phone has no room for all. */}
+        <Group px="md" py="sm" gap="sm">
           {exit}
           <Text c="dimmed" size="sm" truncate flex={1}>
             {tl.title}

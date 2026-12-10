@@ -565,9 +565,9 @@ async function untimed(browser) {
 async function guest(browser) {
   const { page: host, push } = await feedScreen(browser);
   await host.getByRole("button", { name: "Open settings" }).click();
-  await host.getByRole("dialog").getByRole("button", { name: "Start room" }).click();
+  await host.getByRole("dialog").getByRole("button", { name: "Share lyrics" }).click();
   const sheet = host.getByRole("dialog");
-  await sheet.getByRole("button", { name: "Start room" }).click();
+  await sheet.getByRole("button", { name: "Share lyrics" }).click();
   const code = (await sheet.getByText(/^[2-9A-Z]{3} [2-9A-Z]{3}$/).textContent()).replace(" ", "");
   await sheet.getByRole("button", { name: "Done" }).click();
   const page = await newPage(browser);
@@ -646,7 +646,7 @@ async function others(browser) {
 
   const anon = await newPage(browser, short);
   await anon.goto(url("/"));
-  await anon.getByRole("link", { name: "Join a room" }).waitFor();
+  await anon.getByRole("link", { name: "Join shared lyrics" }).waitFor();
   await scrollsNatively(anon, "landing");
   await anon.goto(url("/privacy"));
   await anon.getByRole("heading").first().waitFor();

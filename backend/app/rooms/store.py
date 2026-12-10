@@ -153,7 +153,9 @@ class RoomStore:
                 if not holder or row.generation != body.generation:
                     raise RoomConflict
             elif not same_tab:
-                if now < row.lease_expires_ms:
+                # A lease still running elsewhere is only taken by an explicit takeover
+                # (a tap by the owner on one of their own signed-in screens).
+                if now < row.lease_expires_ms and not body.takeover:
                     raise RoomConflict
                 row.lease_session, row.lease_tab = owner.session, body.tab_id
                 row.generation += 1

@@ -1772,12 +1772,22 @@ export interface components {
             /** Expires At Ms */
             expires_at_ms: number;
         };
-        /** RoomLeaseRequest */
+        /**
+         * RoomLeaseRequest
+         * @description `generation`: renew this tab's lease. Neither: take a lease nobody holds.
+         *     `takeover`: the owner taps "Take over here" — take it even from another tab or
+         *     device that still holds it (its next write is refused: the generation moves on).
+         */
         RoomLeaseRequest: {
             /** Tab Id */
             tab_id: string;
             /** Generation */
             generation?: number | null;
+            /**
+             * Takeover
+             * @default false
+             */
+            takeover: boolean;
         };
         /** RoomListen */
         RoomListen: {
