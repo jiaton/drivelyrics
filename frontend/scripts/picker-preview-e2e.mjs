@@ -17,7 +17,7 @@ mkdirSync(SHOTS, { recursive: true });
 const line = (n) => `Line ${String(n).padStart(2, "0")}`; // line n plays from 2 + 6(n−1) s
 const TEXT = {
   en: { wrong: "Wrong lyrics?", now: "Now", paused: "Paused at 1:35", ends: "Lyrics end at 0:38", back: "Back", noTiming: "No timing" },
-  zh: { wrong: "歌词不对？", now: "当前", paused: "暂停于 1:35", ends: "歌词止于 0:38", back: "返回", noTiming: "无时间轴" },
+  zh: { wrong: "歌词不对？", now: "当前", paused: "暂停于 1:35", ends: "歌词到 0:38 结束", back: "返回", noTiming: "无时间轴" },
 };
 const FLOWS = [
   { name: "car", viewport: { width: 1180, height: 800 }, mobile: false },

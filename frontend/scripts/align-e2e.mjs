@@ -31,8 +31,8 @@ const VIEWPORTS = {
 const COPY = {
   en: { timing: "Lyrics timing", align: "Align", cancel: "Cancel", hint: "Tap the line being sung now", thisSong: "This song", allSongs: "All songs",
     clear: "Clear for this song", wrong: "Wrong lyrics?", use: "Use these lyrics", plusSong: "This song 0.25 s earlier", plus: "Lyrics 0.25 s earlier", minus: "Lyrics 0.25 s later" },
-  zh: { timing: "歌词时间", align: "对齐", cancel: "取消", hint: "点一下正在唱的那一句", thisSong: "这首", allSongs: "所有歌曲",
-    clear: "清除这首的调整", wrong: "歌词不对？", use: "就用这个", plusSong: "这首提前 0.25 秒", plus: "歌词提前 0.25 秒", minus: "歌词延后 0.25 秒" },
+  zh: { timing: "歌词偏移", align: "对齐", cancel: "取消", hint: "点击正在唱的那句歌词", thisSong: "这首歌", allSongs: "所有歌曲",
+    clear: "重置这首歌", wrong: "歌词不对？", use: "使用这份歌词", plusSong: "这首歌提前 0.25 秒", plus: "歌词提前 0.25 秒", minus: "歌词延后 0.25 秒" },
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

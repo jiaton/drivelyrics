@@ -31,11 +31,20 @@ export function SignInOptions({ me, next = "/", onSignedIn }: { me: Me; next?: s
             ) : null}
           </Group>
           <Text size="sm" c="dimmed">
+            {t.hero.newHere}
+          </Text>
+          <Text size="sm" c="dimmed">
             {t.signin.oauthNote}
           </Text>
         </Stack>
       ) : null}
       {me.email_enabled ? <EmailCode showDivider={hasOAuth} onSignedIn={onSignedIn} /> : null}
+      {/* No buttons above it: the "no separate sign-up" line still sits with the way in. */}
+      {!hasOAuth && me.email_enabled ? (
+        <Text size="sm" c="dimmed">
+          {t.hero.newHere}
+        </Text>
+      ) : null}
       {me.dev_login ? <DevSignIn onSignedIn={onSignedIn} /> : null}
     </Stack>
   );

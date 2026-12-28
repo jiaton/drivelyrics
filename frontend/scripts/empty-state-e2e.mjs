@@ -21,8 +21,8 @@ const strings = {
   },
   zh: {
     status: "未连接播放器", fresh: "歌词，随时可用", disconnected: "Spotify 已断开", reconnect: "重新连接",
-    search: "搜索歌词", query: "歌名或歌手", listen: "听歌跟唱", audd: /AudD/,
-    feed: "Home Assistant 及其他", feedPage: "推送通道",
+    search: "搜索歌词", query: "歌名或歌手", listen: "听歌识曲", audd: /AudD/,
+    feed: "Home Assistant 等", feedPage: "自定义推送",
     back: "返回歌词", spotify: "连接 Spotify",
   },
 };

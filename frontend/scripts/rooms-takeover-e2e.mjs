@@ -39,9 +39,9 @@ const T = {
     listen: "Listen",
   },
   zh: {
-    share: "共享歌词", stop: /^(停止跟随|停止同步)$/, done: "完成", takeOver: "在这里接管",
-    stopSharing: "结束共享", elsewhere: "另一个标签页或设备正在共享。", observerNoCode: "接管后可生成新共享码", error: "无法更新共享，请重试。",
-    pill: (n) => `共享中 · ${n}`, alias: /^分享名称/, translation: "翻译", jyutping: "粤拼",
+    share: "共享歌词", stop: /^停止跟唱$/, done: "完成", takeOver: "在这里接管",
+    stopSharing: "结束共享", elsewhere: "另一个标签页或设备正在共享。", observerNoCode: "接管后可生成新共享码", error: "共享更新失败，请重试。",
+    pill: (n) => `共享中 · ${n}`, alias: /^显示名称/, translation: "翻译", jyutping: "粤拼",
     listen: "开始识别",
   },
 };

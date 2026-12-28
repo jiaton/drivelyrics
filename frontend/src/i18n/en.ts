@@ -1,10 +1,10 @@
 export const en = {
   nav: { signIn: "Sign in", howItWorks: "How it works", privacy: "Privacy", source: "Source code on GitHub" },
   hero: {
-    eyebrow: "Made for your car's browser",
-    title: "Sing along on every drive.",
+    eyebrow: "Free · Open source",
+    title: "Live scrolling lyrics, in your browser",
     subtitle:
-      "DriveLyrics shows the lyrics of whatever you're playing, line by line, in time with the music — from Spotify, or from your car itself through Home Assistant. On the car's screen, a tablet, or any browser.",
+      "Lyrics found and matched automatically, from NetEase Cloud Music and LRCLIB. Works mainly with Spotify, or with your own now-playing feed. Through Home Assistant: your car's player, or any player. And share lyrics: friends open a link or enter a code and follow along live.",
     google: "Continue with Google",
     github: "Continue with GitHub",
     newHere: "New here? Your account is created the first time you continue — no separate sign-up.",
@@ -79,14 +79,15 @@ export const en = {
   features: {
     title: "Everything a sing-along needs",
     items: [
+      { title: "Lyrics found automatically", body: "NetEase Cloud Music and LRCLIB are searched and matched by title, artist and length; you can choose which comes first. Wrong match? Preview the other versions and pick one; your fix helps everyone." },
+      { title: "Spotify, or your own feed", body: "Mainly Spotify (needs Premium, through your own developer app). Or push what's playing yourself through the now-playing feed's API." },
+      { title: "Home Assistant", body: "Your car's player (Tesla Fleet, Teslemetry, Tessie) or any player in Home Assistant, linked by approving a code. Nothing to set up by hand." },
+      { title: "Share lyrics", body: "Friends open a link or enter a code and follow the same lyrics live on their own screens, no account needed." },
       { title: "Synced line by line", body: "The current line glides to the center, in time with the music — even when you skip or seek." },
       { title: "Translations and Jyutping", body: "See a translation under each line — Chinese for English songs, and more, wherever the lyrics provide one. Cantonese songs can show Jyutping." },
-      { title: "Two lyric sources", body: "NetEase Cloud Music and LRCLIB. Choose your favorite, or let DriveLyrics pick by song language." },
-      { title: "Fix it, after a look", body: "Wrong lyrics? Every match from every source, and you read a version's lyrics before you pick it. Your fix helps everyone who plays that song." },
       { title: "Search any song", body: "No Spotify at hand? Search any song and read its lyrics. Drag to the line being sung, or tap it, and the lyrics roll on with the song from there." },
       { title: "Listen & sing", body: "Tap Listen: a few seconds of sound name the song and the lyrics pick up where it is. Needs your own AudD key (audd.io). Recordings are never kept." },
-      { title: "Install it like an app", body: "In Chrome or Edge, install DriveLyrics to your desktop or home screen: its own window, no browser bars." },
-      { title: "Built for the car", body: "Big, readable type that keeps the screen awake, light enough for a car's browser — or a tablet or desktop. English and Chinese." },
+      { title: "Built for the car", body: "Big, readable type that keeps the screen awake, light enough for a car's browser — or a tablet or desktop. Install it like an app in Chrome or Edge. English and Chinese." },
     ],
   },
   faq: {

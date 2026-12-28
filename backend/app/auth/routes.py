@@ -139,8 +139,8 @@ _MAIL = {
     ),
     "zh": (
         "DriveLyrics 登录验证码：{code}",
-        "你的 DriveLyrics 登录验证码是 {code}\n\n10 分钟内有效。"
-        "如果不是你本人操作，忽略这封邮件即可：没有验证码谁也登录不了。\n\n"
+        "你的 DriveLyrics 登录验证码是 {code}\n\n验证码 10 分钟内有效。"
+        "如非本人操作，请忽略此邮件。没有验证码，任何人都无法登录。\n\n"
         "DriveLyrics · https://drivelyrics.com",
     ),
 }

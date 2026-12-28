@@ -35,18 +35,18 @@ const GAP_MS = 5_000; // line 2 → line 3; line 3 then stays 65 s, long enough 
 const re = (en, zh) => new RegExp(`^(?:${en}|${zh})$`, "i");
 const L = {
   startRoom: re("Share lyrics", "共享歌词"),
-  stop: re("Stop following", "停止跟随|停止同步"),
+  stop: re("Stop following", "停止跟唱"),
   join: re("Join shared lyrics", "加入共享歌词"),
-  joinRoom: re("Join", "加入共享"),
+  joinRoom: re("Join", "加入"),
   code: re("Share code", "共享码"),
-  alias: re("Name to share.*", "分享名称.*"),
+  alias: re("Name to share.*", "显示名称.*"),
   done: re("Done", "完成"),
-  results: re("Results", "结果"),
+  results: re("Results", "搜索结果"),
   endRoom: re("Stop sharing", "结束共享"),
   rotate: re("Create new code", "生成新码"),
   ended: re("Sharing has ended", "共享已结束"),
-  invalid: re("Check the share code and try again\\.", "请检查共享码后重试。"),
-  timing: re("Lyrics timing", "歌词时序"),
+  invalid: re("Check the share code and try again\\.", "共享码有误，请检查后重试。"),
+  timing: re("Lyrics timing", "歌词偏移"),
   earlier: re("Advance by 0.25 seconds", "提前 0.25 秒"),
   display: re("Display settings", "显示设置"),
   translation: re("Translation", "翻译"),
@@ -277,7 +277,7 @@ async function flow({ name, lang, hostDevice, typedDevice, linkDevice, full, bro
     await pill.waitFor();
     await fits(host, `${name} host home`);
     await shot(host, `host-header-pill-${tag(hostDevice)}`);
-    await typed.getByText(re("Waiting for the host to share a song\\.", "等待主持人分享歌曲。")).first().waitFor();
+    await typed.getByText(re("Waiting for the host to share a song\\.", "等待发起人共享歌曲。")).first().waitFor();
 
     // End: guests see the end, lyrics cleared.
     await pill.click();

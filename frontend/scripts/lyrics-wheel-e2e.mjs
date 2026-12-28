@@ -365,8 +365,8 @@ async function dragAndWheel(browser) {
   console.log("drag ↔ wheel: ok");
 }
 
-const HINT = { en: "Tap a line to sing along from there", zh: "点一句歌词，从那里开始跟唱" };
-const STOP = { en: "Stop following", zh: "停止跟随" };
+const HINT = { en: "Tap a line to sing along from there", zh: "点击任意一句，从那里开始跟唱" };
+const STOP = { en: "Stop following", zh: "停止跟唱" };
 const writes = (page) => page.evaluate(() => window.anchorWrites);
 const anchorSaved = (page) => page.evaluate(() => localStorage.getItem("playalong"));
 const viewportBox = (page) => page.locator(".lyrics-viewport").boundingBox();

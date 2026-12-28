@@ -81,11 +81,6 @@ export function Landing({ me, onSignedIn }: { me: Me; onSignedIn: () => void }) 
             {signin === "conflict" ? <Text c="red">{t.hero.signinConflict}</Text> : null}
             <Stack id="signin" gap="sm">
               <SignInOptions me={me} onSignedIn={onSignedIn} />
-              {canSignIn ? (
-                <Text size="sm" c="dimmed">
-                  {t.hero.newHere}
-                </Text>
-              ) : null}
             </Stack>
             <Paper withBorder radius="lg" p="md" maw="measure" visibleFrom="xs">
               <Group wrap="nowrap" align="center">

@@ -161,7 +161,7 @@ for (const size of SIZES) {
       const { ctx, p } = await newCtx(null);
       if (want("landing")) {
         await go(p, "/");
-        await p.getByRole("heading", { name: localized("Ready for the next drive?", "下一程，准备好了吗？") }).waitFor();
+        await p.getByRole("heading", { name: localized("Ready for the next drive?", "免费使用，登录即可开始") }).waitFor();
         await check(p, "landing");
       }
       if (want("privacy")) {
@@ -171,7 +171,7 @@ for (const size of SIZES) {
       }
       if (want("pair-signedout")) {
         await go(p, "/pair?code=ABC123");
-        await p.getByText(localized(/^Sign in here first/, /^请先在这里登录/)).waitFor();
+        await p.getByText(localized(/^Sign in here first/, /^请先在此登录/)).waitFor();
         await check(p, "pair-signedout");
       }
       await ctx.close();
@@ -220,7 +220,7 @@ for (const size of SIZES) {
     }
     if (want("feed")) {
       await go(p, "/feed");
-      const create = p.getByRole("button", { name: localized("Create token", "创建密钥") });
+      const create = p.getByRole("button", { name: localized("Create token", "创建令牌") });
       const tokenResponse = p.waitForResponse((r) => r.url() === url("/api/feed/tokens") && r.request().method() === "POST");
       await create.click();
       const { token, info } = await json(await tokenResponse);
@@ -231,7 +231,7 @@ for (const size of SIZES) {
     if (want("devices")) {
       await go(p, "/devices");
       await p.getByText(localized("· this device", "· 本机"), { exact: true }).waitFor();
-      await p.getByRole("button", { name: localized("Sign out everywhere", "所有设备都退出") }).waitFor();
+      await p.getByRole("button", { name: localized("Sign out everywhere", "退出所有设备") }).waitFor();
       await check(p, "devices");
     }
     if (want("search")) {
