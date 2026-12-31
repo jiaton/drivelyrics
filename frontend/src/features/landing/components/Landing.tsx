@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Accordion, Anchor, Badge, Button, Code, Container, Group, Paper, SimpleGrid, Stack, Text, ThemeIcon, Title, type MantineSize } from "@mantine/core";
+import { Accordion, ActionIcon, Anchor, Badge, Button, Code, Container, Group, Paper, SimpleGrid, Stack, Text, ThemeIcon, Title, type MantineSize } from "@mantine/core";
 import { IconArrowRight, IconCheck, IconUsers } from "@tabler/icons-react";
 import { QrCode } from "../../../components/ui/QrCode";
 import { useI18n } from "../../../i18n";
@@ -50,7 +50,11 @@ export function Landing({ me, onSignedIn }: { me: Me; onSignedIn: () => void }) 
   return (
     <>
       <SiteHeader>
-        <Button component="a" href="/r" variant="light" size="xs" leftSection={<IconUsers size={16} />}>
+        {/* On phones the label would squeeze the brand onto several lines: the icon alone, same name. */}
+        <ActionIcon component="a" href="/r" variant="light" size="lg" hiddenFrom="xs" aria-label={roomText.guest.title} title={roomText.guest.title}>
+          <IconUsers size={18} />
+        </ActionIcon>
+        <Button component="a" href="/r" variant="light" size="xs" visibleFrom="xs" leftSection={<IconUsers size={16} />}>
           {roomText.guest.title}
         </Button>
         <Anchor href="#how" c="dimmed" size="sm" visibleFrom="md">

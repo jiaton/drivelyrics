@@ -11,7 +11,7 @@ from sqlmodel import Session
 from app.feed.service import FeedRegistry
 from app.feed.store import FeedStore
 from app.nowplaying.schemas import Source, SourcesResponse
-from app.preferences.service import get_preferences
+from app.preferences.service import get_preferences, set_now_playing_source
 from app.spotify.poller import PollerRegistry
 from app.spotify.service import SpotifyAccounts
 
@@ -37,11 +37,7 @@ class NowPlayingSources:
         return SourcesResponse(selected=selected, effective=effective_source(selected, spotify, feed), spotify_connected=spotify, feed_enabled=feed)
 
     def select(self, db: Session, user_id: int, source: Source) -> SourcesResponse:
-        prefs = get_preferences(db, user_id)
-        if prefs.now_playing_source != source:
-            prefs.now_playing_source = source
-            db.add(prefs)
-            db.commit()
+        if set_now_playing_source(db, user_id, source):
             # Open screens end their stream and reconnect to the newly chosen source.
             self._pollers.restart(user_id)
             self._feeds.resubscribe(user_id)

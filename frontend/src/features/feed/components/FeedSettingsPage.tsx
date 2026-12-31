@@ -7,7 +7,7 @@ import { Section } from "../../../components/shared/Section";
 import { rich } from "../../../i18n/rich";
 import { useI18n } from "../../../i18n";
 import { navigate } from "../../../lib/nav";
-import { HA_HACS_URL, HA_REPO_URL, SOURCE_URL } from "../../landing/components/GitHubLink";
+import { DEVELOPER_GUIDE_URL, HA_HACS_URL, HA_REPO_URL } from "../../landing/components/GitHubLink";
 import type { Sources, SourceName } from "../../now-playing/api/useSources";
 import { feedApi } from "../api/feedApi";
 import type { FeedSettings, FeedStatus } from "../types";
@@ -17,7 +17,6 @@ import { FeedTokens } from "./FeedTokens";
 import { FeedWebhook } from "./FeedWebhook";
 
 const STATUS_EVERY_MS = 3000;
-const DOCS_URL = `${SOURCE_URL}/blob/main/docs/feed.md`;
 const HA_ADD_URL = "https://my.home-assistant.io/redirect/config_flow_start/?domain=drivelyrics";
 
 /**
@@ -62,7 +61,7 @@ export function FeedSettingsPage({
   const back = (
     <Group justify="space-between">
       <BackButton label={tf.back} onClick={() => navigate("/")} />
-      <Anchor href={DOCS_URL} target="_blank" rel="noreferrer">
+      <Anchor href={DEVELOPER_GUIDE_URL} target="_blank" rel="noreferrer">
         {tf.docs}
       </Anchor>
     </Group>

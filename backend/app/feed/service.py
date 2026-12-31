@@ -71,7 +71,7 @@ class UserFeed:
         self.user_id = user_id
         self.screens = Broadcaster()
         self.stop_when_unwatched = False
-        self.receivers: set[asyncio.Queue] = set()
+        self.receivers: dict[asyncio.Queue, int] = {}  # event streams, and the token each came with
         self.track: Track | None = None
         self.task: asyncio.Task | None = None
         self._store = store
@@ -173,17 +173,26 @@ class UserFeed:
         plan = self._plan(now) if self.watching else None
         return FeedPushAck(watching=self.watching, next_fetch_in_ms=int(max(0, plan.at_ms - now)) if plan else None)
 
-    def attach_receiver(self) -> asyncio.Queue:
+    def attach_receiver(self, token_id: int) -> asyncio.Queue:
         if len(self.receivers) >= RECEIVER_LIMIT:
             raise TooManyReceivers()
         queue: asyncio.Queue = asyncio.Queue(maxsize=RECEIVER_QUEUE)
-        self.receivers.add(queue)
+        self.receivers[queue] = token_id
         if self.watching:  # a receiver (re)connected while someone watches: catch up
             self._fetch_soon("opened", REFRESH_DEBOUNCE_MS)
         return queue
 
     def detach_receiver(self, queue: asyncio.Queue) -> None:
-        self.receivers.discard(queue)
+        self.receivers.pop(queue, None)
+
+    def close_receivers(self, token_id: int | None = None) -> None:
+        """Ends the event streams opened with this token (None: all of them) at once:
+        what they haven't sent yet is dropped, and nothing more is put in."""
+        for queue in [q for q, opened_with in self.receivers.items() if token_id in (None, opened_with)]:
+            del self.receivers[queue]
+            while not queue.empty():
+                queue.get_nowait()
+            queue.put_nowait(None)
 
     def request_refresh(self, confirm_over_budget: bool) -> None:
         now = self._clock()
@@ -288,7 +297,7 @@ class UserFeed:
             if self.task is asyncio.current_task():
                 self.stopped = reason.value
                 self._soon = None
-            if reason in (StopReason.DISABLED, StopReason.SWITCHED) and self.task is asyncio.current_task():  # can't await here; receivers only
+            if reason is StopReason.SWITCHED and self.task is asyncio.current_task():  # can't await here; receivers only
                 self._emit_to_receivers("stop", StopEvent(at=int(self._clock())).model_dump_json())
 
     def _fetch_soon(self, reason: FetchReason, delay_ms: float) -> None:
@@ -467,10 +476,22 @@ class FeedRegistry:
         if feed is not None:
             feed.screens.publish(RESUBSCRIBE)
 
+    def revoke_token(self, user_id: int, token_id: int) -> bool:
+        """On the event loop, without awaiting: see the /v1/events route."""
+        if not self.store.revoke_token(user_id, token_id):
+            return False
+        feed = self._feeds.get(user_id)
+        if feed is not None:
+            feed.close_receivers(token_id)
+        if not self.store.has_tokens(user_id):
+            self.disable(user_id)  # nothing can push any more: screens fall back to Spotify
+        return True
+
     def disable(self, user_id: int) -> None:
         """The feed was turned off (last token revoked, account deleted)."""
         feed = self._feeds.get(user_id)
         if feed is not None:
+            feed.close_receivers()
             feed.cancel(StopReason.DISABLED)
             feed.screens.publish(RESUBSCRIBE)
 

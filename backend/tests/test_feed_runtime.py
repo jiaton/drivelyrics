@@ -98,7 +98,7 @@ async def test_fetch_reaches_receivers_counts_usage_and_respects_the_hourly_cap(
     store = FeedStore()
     store.update_settings(user_id, FeedSettingsUpdate(hourly_cap=2))
     feed = make_feed(user_id, clock)
-    queue = feed.attach_receiver()
+    queue = feed.attach_receiver(1)
     for _ in range(3):
         await feed._fetch("refresh", over_budget=False)
         clock.at += 6_000
@@ -110,7 +110,7 @@ async def test_monthly_budget_blocks_unless_confirmed(user_id):
     store = FeedStore()
     store.update_settings(user_id, FeedSettingsUpdate(monthly_budget=0))
     feed = make_feed(user_id)
-    queue = feed.attach_receiver()
+    queue = feed.attach_receiver(1)
     await feed._fetch("track_ending", over_budget=False)
     assert queue.empty() and feed.blocked == "monthly"
     with pytest.raises(RefreshRefused) as refused:
@@ -161,7 +161,7 @@ async def test_scheduler_end_to_end(user_id, monkeypatch):
     monkeypatch.setattr(feed_service, "GRACE_MS", 300)
     monkeypatch.setattr(feed_service, "TICK_MS", 50)
     feed = UserFeed(user_id, FeedStore(), FakeSender(), Counter())
-    receiver = feed.attach_receiver()
+    receiver = feed.attach_receiver(1)
     screen = feed.subscribe_screen()
     feed.start()
 
@@ -185,12 +185,12 @@ async def test_dispatch_budget_and_retry_pacing_survive_restart(user_id):
     store.update_settings(user_id, FeedSettingsUpdate(hourly_cap=1))
     clock = Clock()
     feed = make_feed(user_id, clock)
-    feed.attach_receiver()
+    feed.attach_receiver(1)
     await feed._fetch("opened", over_budget=False)
     month = month_of(clock.at / 1000)
 
     restarted = make_feed(user_id, clock)
-    queue = restarted.attach_receiver()
+    queue = restarted.attach_receiver(1)
     assert restarted.hour_left() == 0 and store.fetches(user_id, month) == 1
     assert restarted._last_fetch_ms == clock.at
     restarted.subscribe_screen()
@@ -231,7 +231,7 @@ async def test_interrupted_dispatch_conservatively_keeps_reservation(user_id):
     assert store.fetches(user_id, month) == 1
     clock.at += 3_600_000
     restarted = make_feed(user_id, clock, sender)
-    queue = restarted.attach_receiver()
+    queue = restarted.attach_receiver(1)
     await restarted._fetch("retry", over_budget=False)
     assert queue.empty() and restarted.blocked == "monthly"
 
@@ -243,7 +243,7 @@ async def test_room_and_account_subscriptions_share_feed_budget(user_id):
     store.update_settings(user_id, FeedSettingsUpdate(hourly_cap=1))
     registry = FeedRegistry(store, FakeSender())
     feed = registry.feed(user_id)
-    receiver = feed.attach_receiver()
+    receiver = feed.attach_receiver(1)
     account_feed, screen = registry.subscribe_screen(user_id)
     room_feed, room = registry.subscribe_screen(user_id)
     assert account_feed is room_feed is feed
@@ -269,7 +269,7 @@ async def test_room_guests_coming_and_going_cost_few_fetches(user_id):
     registry = FeedRegistry(store, FakeSender())
     feed = registry.feed(user_id)
     feed._clock = clock
-    receiver = feed.attach_receiver()
+    receiver = feed.attach_receiver(1)
 
     async def cycle():
         _, queue = registry.subscribe_screen(user_id, room=True)
@@ -296,7 +296,7 @@ async def test_room_guests_fetch_nothing_right_after_a_fetch(user_id):
     registry = FeedRegistry(FeedStore(), FakeSender())
     feed = registry.feed(user_id)
     feed._clock = clock
-    receiver = feed.attach_receiver()
+    receiver = feed.attach_receiver(1)
     await feed._fetch("refresh", over_budget=False)
     receiver.get_nowait()
     clock.at += 9 * 60_000
@@ -325,7 +325,7 @@ async def test_a_quiet_room_start_keeps_not_responding_on_the_status_page(user_i
     registry = FeedRegistry(FeedStore(), FakeSender())
     feed = registry.feed(user_id)
     feed._clock = clock
-    receiver = feed.attach_receiver()
+    receiver = feed.attach_receiver(1)
     await feed._fetch("refresh", over_budget=False)  # nobody answers it
     receiver.get_nowait()
     clock.at += 60_000
@@ -356,7 +356,7 @@ async def test_the_users_screen_joining_a_quiet_scheduler_fetches_once(user_id):
     registry = FeedRegistry(FeedStore(), FakeSender())
     feed = registry.feed(user_id)
     feed._clock = clock
-    receiver = feed.attach_receiver()
+    receiver = feed.attach_receiver(1)
     await feed._fetch("refresh", over_budget=False)
     receiver.get_nowait()
     feed.on_push(FeedPush(playing=False, title="t"))  # answered

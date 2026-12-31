@@ -64,6 +64,7 @@ GET /api/rooms/time api
 GET /api/rooms/lyrics?revision=1 api
 GET /api/preferences/ api
 PUT /api/preferences/track-offset api
+GET /api/openapi.json api
 GET /health api
 GET / spa
 GET /search?q=x&song=lrclib:1 spa

@@ -47,7 +47,9 @@ async def lifespan(app: FastAPI):
         await feeds.stop_all()
 
 
-app = FastAPI(title="lyric", lifespan=lifespan)
+# The document is public, next to docs/feed.md (the integration guide). No Swagger UI or
+# ReDoc: they load third-party scripts from a CDN.
+app = FastAPI(title="lyric", lifespan=lifespan, openapi_url="/api/openapi.json", docs_url=None, redoc_url=None)
 app.add_middleware(SessionCookieMiddleware)
 app.include_router(auth_router)
 app.include_router(device_router)

@@ -1,5 +1,6 @@
 import { Anchor, Container, Divider, Group, Text } from "@mantine/core";
 import { useI18n } from "../../../i18n";
+import { DEVELOPER_GUIDE_URL } from "./GitHubLink";
 
 export function SiteFooter() {
   const { t } = useI18n();
@@ -10,9 +11,14 @@ export function SiteFooter() {
         <Text size="sm" c="dimmed">
           © {new Date().getFullYear()} {t.footer.rights}
         </Text>
-        <Anchor href="/privacy" size="sm" c="dimmed">
-          {t.footer.privacy}
-        </Anchor>
+        <Group gap="lg">
+          <Anchor href={DEVELOPER_GUIDE_URL} target="_blank" rel="noreferrer" size="sm" c="dimmed">
+            {t.footer.developers}
+          </Anchor>
+          <Anchor href="/privacy" size="sm" c="dimmed">
+            {t.footer.privacy}
+          </Anchor>
+        </Group>
       </Group>
     </Container>
   );

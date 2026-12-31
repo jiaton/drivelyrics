@@ -6,7 +6,7 @@ stay on the event loop's thread."""
 import secrets
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sse_starlette.sse import EventSourceResponse
 
 from app.auth.deps import client_ip, current_user
@@ -15,7 +15,7 @@ from app.auth.schemas import OkResponse
 from app.core.config import settings as app_settings
 from app.core.rate_limit import MinInterval
 from app.feed.adapter import HttpWebhookSender
-from app.feed.deps import feed_user
+from app.feed.deps import bearer_token, feed_user, unknown_token
 from app.feed.linking import LINK_TTL_SECONDS, POLL_INTERVAL_SECONDS, LinkRegistry, display_code
 from app.feed.schemas import (
     DeliveryResult,
@@ -68,17 +68,25 @@ async def push(body: FeedPush, user_id: int = Depends(feed_user)):
 
 
 @router.get("/v1/events")
-async def events(user_id: int = Depends(feed_user)):
+async def events(user_id: int = Depends(feed_user), authorization: str | None = Header(default=None)):
+    # Again: feed_user ran in a worker thread, and the token may have been revoked since.
+    # Nothing is awaited from here to attach_receiver, so revoking can't slip in between.
+    token_id = store.token_id(bearer_token(authorization))
+    if token_id is None:
+        raise unknown_token()
     feed = feeds.feed(user_id)
     try:
-        queue = feed.attach_receiver()
+        queue = feed.attach_receiver(token_id)
     except TooManyReceivers:
         raise HTTPException(status_code=429, detail="too many open event streams for this account")
 
     async def stream():
         try:
             while True:
-                event_type, body = await queue.get()
+                item = await queue.get()
+                if item is None:  # the token was revoked
+                    return
+                event_type, body = item
                 yield {"event": event_type, "data": body}
         finally:
             feed.detach_receiver(queue)
@@ -149,10 +157,8 @@ async def create_token(body: FeedTokenCreate, user: User = Depends(current_user)
 
 @router.delete("/tokens/{token_id}", response_model=OkResponse)
 async def revoke_token(token_id: int, user: User = Depends(current_user)):
-    if not store.revoke_token(user.id, token_id):
+    if not feeds.revoke_token(user.id, token_id):
         raise HTTPException(status_code=404, detail="no such token")
-    if not store.has_tokens(user.id):
-        feeds.disable(user.id)  # nothing can push any more: screens fall back to Spotify
     return OkResponse(ok=True)
 
 

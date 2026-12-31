@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from sqlmodel import Session, select
 
 from app.core.crypto import decrypt, encrypt
-from app.core.db import engine
+from app.core.db import begin_write, engine
 from app.feed.models import FeedSettings, FeedToken, FeedUsage
 from app.feed.schemas import FeedSettingsUpdate
 
@@ -40,6 +40,7 @@ def month_of(now: float) -> str:
 class FeedStore:
     def create_token(self, user_id: int, name: str) -> tuple[str, FeedToken]:
         with Session(engine) as db:
+            begin_write(db)  # counts, then inserts
             if len(db.exec(select(FeedToken.id).where(FeedToken.user_id == user_id)).all()) >= MAX_TOKENS:
                 raise TooManyTokens()
             token = TOKEN_PREFIX + secrets.token_urlsafe(32)
@@ -66,17 +67,11 @@ class FeedStore:
             db.commit()
             return True
 
-    def revoke_by_token(self, token: str) -> bool:
-        """A receiver removing its own token (it knows the token, not its id)."""
+    def token_id(self, token: str) -> int | None:
         if not token.startswith(TOKEN_PREFIX):
-            return False
+            return None
         with Session(engine) as db:
-            row = db.exec(select(FeedToken).where(FeedToken.token_hash == _hash(token))).first()
-            if row is None:
-                return False
-            db.delete(row)
-            db.commit()
-            return True
+            return db.exec(select(FeedToken.id).where(FeedToken.token_hash == _hash(token))).first()
 
     def token_name(self, token: str) -> str | None:
         if not token.startswith(TOKEN_PREFIX):

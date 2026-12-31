@@ -46,9 +46,11 @@ def feed_me(
 
 
 @router.delete("/api/feed/v1/me", response_model=OkResponse, tags=["feed"])
-def feed_forget_me(user_id: int = Depends(feed_user), authorization: str | None = Header(default=None)):
+async def feed_forget_me(user_id: int = Depends(feed_user), authorization: str | None = Header(default=None)):
     """Revoke the token this request carries: a receiver being uninstalled."""
-    feed_store.revoke_by_token(bearer_token(authorization))
+    token_id = feed_store.token_id(bearer_token(authorization))
+    if token_id is not None:
+        feeds.revoke_token(user_id, token_id)
     return OkResponse(ok=True)
 
 

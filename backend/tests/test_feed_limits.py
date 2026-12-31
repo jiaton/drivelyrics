@@ -53,7 +53,7 @@ async def test_screens_are_told_when_the_hourly_limit_stops_fetches(user_id):
     FeedStore().update_settings(user_id, FeedSettingsUpdate(hourly_cap=1))
     clock = Clock()
     feed = make_feed(user_id, clock)
-    feed.attach_receiver()
+    feed.attach_receiver(1)
     screen = feed.screens.subscribe()
     await feed._fetch("opened", over_budget=False)
     await feed._fetch("track_ending", over_budget=False)

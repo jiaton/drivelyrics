@@ -16,6 +16,15 @@ def test_openapi_document_is_current():
     assert committed == app.openapi(), "stale: run `poetry run python scripts/export_openapi.py`, then `npm run gen:api` in frontend/"
 
 
+def test_openapi_document_is_served_without_interactive_docs(app_client):
+    client = app_client()
+    served = client.get("/api/openapi.json")
+    assert served.status_code == 200
+    assert served.json() == app.openapi()
+    for path in ("/openapi.json", "/docs", "/redoc"):
+        assert client.get(path).status_code == 404
+
+
 def _load_script(path: Path):
     import importlib.util
 

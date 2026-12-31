@@ -3,6 +3,7 @@ import time
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlmodel import Session, delete
 
+from app.core.db import begin_write
 from app.preferences.models import TrackSyncOffset, UserPreferences
 from app.preferences.schemas import PreferencesUpdate
 
@@ -30,6 +31,18 @@ def update_preferences(session: Session, user_id: int, patch: PreferencesUpdate)
     session.commit()
     session.refresh(prefs)
     return prefs
+
+
+def set_now_playing_source(session: Session, user_id: int, source: str) -> bool:
+    """Whether this changed the reader's choice."""
+    begin_write(session)  # the request has read already, and its user's feed writes at the same time
+    prefs = session.get(UserPreferences, user_id) or UserPreferences(user_id=user_id)
+    changed = prefs.now_playing_source != source
+    if changed:
+        prefs.now_playing_source = source
+        session.add(prefs)
+    session.commit()
+    return changed
 
 
 def track_offset(session: Session, user_id: int, track_id: str | None) -> int:

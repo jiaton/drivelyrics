@@ -107,7 +107,7 @@ export const en = {
     ],
   },
   cta: { title: "Ready for the next drive?", button: "Get started" },
-  footer: { privacy: "Privacy", rights: "DriveLyrics" },
+  footer: { developers: "Developers", privacy: "Privacy", rights: "DriveLyrics" },
   pair: {
     title: "Sign in a screen",
     needSignIn: "Sign in here first. The screen showing the code will then be signed in to the same account.",
@@ -134,6 +134,7 @@ export const en = {
     approve: "Approve",
     deny: "Deny",
     done: "Linked. {name} finishes setting up on its own — you can close this tab.",
+    notSwitched: "We couldn't switch your screens to it. If they show Spotify, choose Feed in Settings → Now playing from.",
     deniedDone: "Denied. Nothing was linked.",
     expired: "This link has expired or was already used. Start again from the app that showed it.",
   },

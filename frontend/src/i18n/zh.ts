@@ -104,7 +104,7 @@ export const zh: Dictionary = {
     ],
   },
   cta: { title: "免费使用，登录即可开始", button: "开始使用" },
-  footer: { privacy: "隐私", rights: "DriveLyrics" },
+  footer: { developers: "开发者接入", privacy: "隐私", rights: "DriveLyrics" },
   pair: {
     title: "登录其他屏幕",
     needSignIn: "请先在此登录。随后，显示配对码的屏幕将登录同一账号。",
@@ -131,6 +131,7 @@ export const zh: Dictionary = {
     approve: "同意",
     deny: "拒绝",
     done: "关联成功。{name} 将自动完成设置，现在可以关闭此页面。",
+    notSwitched: "未能切换播放来源。如果屏幕仍显示 Spotify，请在 设置 → 播放来源 中选择自定义推送。",
     deniedDone: "已拒绝，未关联任何内容。",
     expired: "此链接已过期或已使用。请回到显示链接的应用重新开始。",
   },

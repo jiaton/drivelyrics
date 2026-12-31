@@ -123,7 +123,7 @@ async def test_hourly_limit_says_until_when_and_is_published(user_id):
     FeedStore().update_settings(user_id, FeedSettingsUpdate(hourly_cap=1))
     clock = Clock()
     feed = running_feed(user_id, clock)
-    feed.attach_receiver()
+    feed.attach_receiver(1)
     await feed._fetch("refresh", over_budget=False)
     clock.at += 6_000
     await feed._fetch("refresh", over_budget=False)  # bucket empty
@@ -135,7 +135,7 @@ async def test_hourly_limit_says_until_when_and_is_published(user_id):
 async def test_monthly_budget_has_no_time(user_id):
     FeedStore().update_settings(user_id, FeedSettingsUpdate(monthly_budget=0))
     feed = running_feed(user_id, Clock())
-    feed.attach_receiver()
+    feed.attach_receiver(1)
     await feed._fetch("track_ending", over_budget=False)
     snap = latest(feed)
     assert (snap.next_fetch_in_ms, snap.next_fetch_reason, snap.notice) == (None, "monthly", "monthly")

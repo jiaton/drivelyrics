@@ -20,6 +20,7 @@ export function LinkApprove({ me, onSignedIn }: { me: Me; onSignedIn: () => void
   const [state, setState] = useState<"loading" | "ready" | "busy" | "approved" | "denied" | "gone" | "error">("loading");
   const [message, setMessage] = useState("");
   const [useFeed, setUseFeed] = useState(true);
+  const [notSwitched, setNotSwitched] = useState(false);
   const signedIn = Boolean(me.user);
 
   useEffect(() => {
@@ -51,7 +52,8 @@ export function LinkApprove({ me, onSignedIn }: { me: Me; onSignedIn: () => void
         return;
       }
       await api("/api/feed/link/approve", { method: "POST", json: { code } });
-      if (useFeed) await api("/api/now-playing/source", { method: "PUT", json: { source: "feed" } });
+      // Linked from here on, and the code is used up: a failed switch is a note, not an error.
+      if (useFeed) await api("/api/now-playing/source", { method: "PUT", json: { source: "feed" } }).catch(() => setNotSwitched(true));
       setState("approved");
     } catch (err) {
       setState("error");
@@ -65,6 +67,7 @@ export function LinkApprove({ me, onSignedIn }: { me: Me; onSignedIn: () => void
       {state === "loading" ? <Text c="dimmed">…</Text> : null}
       {state === "gone" ? <Text>{tl.expired}</Text> : null}
       {state === "approved" ? <Text size="lg">{fill(tl.done, { name })}</Text> : null}
+      {state === "approved" && notSwitched ? <Text c="dimmed">{tl.notSwitched}</Text> : null}
       {state === "denied" ? <Text>{tl.deniedDone}</Text> : null}
       {state === "ready" || state === "busy" || state === "error" ? (
         <>
