@@ -5,9 +5,10 @@ import time
 import weakref
 from dataclasses import dataclass, field
 
-from sqlmodel import Session, select
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, delete, select, update
 
-from app.core.db import begin_write
+from app.core.db import begin_write, run_db
 from app.lyrics.cantonese import is_cantonese
 from app.lyrics.jyutping import line_jyutping
 from app.lyrics.lrc_parser import is_synced, parse_lyrics
@@ -26,16 +27,6 @@ MAX_CANDIDATES = 12
 SEARCH_HITS_PER_SOURCE = 10
 
 log = logging.getLogger(__name__)
-
-
-def end_read(db: Session) -> None:
-    """End the session's read transaction before waiting on a provider. Under WAL a
-    transaction that has read keeps its snapshot while it waits; if another connection
-    commits meanwhile (another track's lookup, a prefetch), this session's next write
-    is refused at once with "database is locked". Seen in the prefetch benchmark: a
-    screen's first lookup and the next track's prefetch, side by side."""
-    if db.in_transaction():
-        db.commit()
 
 
 class UnknownSource(Exception):
@@ -72,7 +63,10 @@ class LyricsResult:
 
 class LyricsService:
     """Shared by every user: lyrics for a Spotify track are the same whoever plays it,
-    so one lookup (or one person's manual fix) serves everyone."""
+    so one lookup (or one person's manual fix) serves everyone.
+
+    Each DB step is its own short session in a worker thread (core/db.run_db): no
+    connection, read snapshot or write lock is ever held while a provider answers."""
 
     def __init__(self, sources: list[LyricsSourcePort]) -> None:
         self._sources = {s.name: s for s in sources}
@@ -112,7 +106,7 @@ class LyricsService:
         ranked = await self._search(source, track, broad=False, synced_only=True)
         return ranked[0] if ranked and is_acceptable(ranked[0]) else None
 
-    async def candidates(self, db: Session, track: TrackInfo) -> list[ScoredCandidate]:
+    async def candidates(self, track: TrackInfo) -> list[ScoredCandidate]:
         """Everything plausible from every source, best first, for the manual picker —
         plain (untimed) lyrics included: they can be picked too. Whether a hit is timed
         is filled in from the cache where the provider's search doesn't say."""
@@ -122,28 +116,41 @@ class LyricsService:
         merged = [c for r in results if isinstance(r, list) for c in r]
         merged.sort(key=lambda c: (c.score, c.candidate.synced is not False), reverse=True)
         merged = merged[:MAX_CANDIDATES]
-        _known_timing(db, [c.candidate for c in merged])
+        await run_db(lambda db: _known_timing(db, [c.candidate for c in merged]))
         return merged
 
-    async def _text(self, db: Session, source: str, song_id: str) -> LyricsText:
-        row = db.get(LyricsText, (source, song_id))
+    async def _text(self, source: str, song_id: str) -> LyricsText:
+        row = await run_db(lambda db: db.get(LyricsText, (source, song_id)))
         if row is not None:
             return row
-        end_read(db)
         raw = await self._sources[source].fetch_raw_lyric(song_id)
         lrc = raw.lrc or ""
-        row = LyricsText(
-            source=source,
-            song_id=song_id,
-            lrc_text=lrc,
-            synced=is_synced(lrc),
-            tlyric_text=raw.tlyric or "",
-            romanized=raw.romanized,
-            fetched_at=time.time(),
-        )
-        db.add(row)
-        db.commit()
-        return row
+
+        def fetched() -> LyricsText:
+            return LyricsText(
+                source=source,
+                song_id=song_id,
+                lrc_text=lrc,
+                synced=is_synced(lrc),
+                tlyric_text=raw.tlyric or "",
+                romanized=raw.romanized,
+                fetched_at=time.time(),
+            )
+
+        def save(db: Session) -> LyricsText:
+            begin_write(db)
+            row = db.get(LyricsText, (source, song_id))
+            if row is None:  # not fetched by another lookup meanwhile
+                row = fetched()
+                db.add(row)
+            db.commit()
+            return row
+
+        try:
+            return await run_db(save)
+        except OperationalError:  # the write lock didn't come free: a cache miss next time, not an error now
+            log.warning("could not cache the lyrics %s:%s", source, song_id)
+            return fetched()
 
     def _result(self, row: TrackMatch | None, text: LyricsText | None, cantonese: bool = False) -> LyricsResult:
         synced = text.synced if text else True
@@ -160,8 +167,8 @@ class LyricsService:
             romanization_lines=[{"t": line["t"], "text": jp} for line in lines if (jp := line_jyutping(line["text"]))] if cantonese else [],
         )
 
-    async def _finish(self, db: Session, track_id: str, row: TrackMatch | None, text: LyricsText, user_id: int | None = None) -> LyricsResult:
-        return self._result(row, text, cantonese=await is_cantonese(db, self._sources, track_id, text, user_id))
+    async def _finish(self, track_id: str, row: TrackMatch | None, text: LyricsText, user_id: int | None = None) -> LyricsResult:
+        return self._result(row, text, cantonese=await is_cantonese(self._sources, track_id, text, user_id))
 
     def _put(self, db: Session, track: TrackInfo, source: str, song_id: str, manual: bool, user_id: int | None) -> TrackMatch:
         """Sets the track's row for `source`; the caller commits."""
@@ -174,18 +181,36 @@ class LyricsService:
         db.add(row)
         return row
 
-    async def _lyrics_of(self, db: Session, row: TrackMatch) -> LyricsText | None:
+    async def _save_match(self, track: TrackInfo, source: str, song_id: str) -> TrackMatch:
+        def save(db: Session) -> TrackMatch:
+            begin_write(db)
+            row = db.get(TrackMatch, (track.track_id, source))
+            if row is None or not row.manual:  # else someone corrected it while we searched
+                row = self._put(db, track, source, song_id, manual=False, user_id=None)
+            db.commit()
+            return row
+
+        try:
+            return await run_db(save)
+        except OperationalError:  # shown all the same; the next play searches again
+            log.warning("could not cache the match of %s in %s", track.track_id, source)
+            return TrackMatch(
+                spotify_track_id=track.track_id, source=source, title=track.title, artist=track.artist,
+                source_song_id=song_id, match_version=MATCH_VERSION, updated_at=time.time(),
+            )
+
+    async def _lyrics_of(self, row: TrackMatch, cached: LyricsText | None) -> LyricsText | None:
         """The row's lyrics if it points at a song with synced lines — or, for a manual
         row (someone picked it by hand), with any lines at all."""
         if not row.source_song_id or row.source not in self._sources:
             return None
-        text = await self._text(db, row.source, row.source_song_id)
+        text = cached or await self._text(row.source, row.source_song_id)
         if not row.manual and not text.synced:
             return None
         return text if parse_lyrics(text.lrc_text, text.synced) else None
 
     async def get_lyrics(
-        self, db: Session, track: TrackInfo, order: list[str], user_id: int | None = None, *, prefetch: bool = False
+        self, track: TrackInfo, order: list[str], user_id: int | None = None, *, prefetch: bool = False
     ) -> LyricsResult:
         """The first source in the reader's order whose row has synced lyrics (plain ones
         only when picked by hand: automatic matches fall through to the next source). Within a
@@ -198,27 +223,25 @@ class LyricsService:
         if lock is None:
             lock = self._locks[track.track_id] = asyncio.Lock()
         async with lock:
-            rows = {row.source: row for row in db.exec(select(TrackMatch).where(TrackMatch.spotify_track_id == track.track_id))}
+            rows, texts = await run_db(lambda db: _cached(db, track.track_id))
             searched = False
             for source in self._ordered(order):
                 row = rows.get(source.name)
                 if row is None or (not row.manual and row.match_version < MATCH_VERSION):
                     searched = True
-                    end_read(db)
                     try:
                         best = await self.match_in(source, track)
                         song_id = best.candidate.song_id if best else ""
                         if song_id:
-                            await self._text(db, source.name, song_id)  # fetch now: errors land here
+                            await self._text(source.name, song_id)  # fetch now: errors land here
                     except Exception:
                         log.exception("lyrics lookup via %s failed", source.name)
                         self.counters[f"error:{source.name}"] += 1
                         continue
-                    row = self._put(db, track, source.name, song_id, manual=False, user_id=None)
-                    db.commit()
-                if text := await self._lyrics_of(db, row):
+                    row = await self._save_match(track, source.name, song_id)
+                if text := await self._lyrics_of(row, texts.get((row.source, row.source_song_id))):
                     self._count(searched, row.source, prefetch)
-                    return await self._finish(db, track.track_id, row, text, user_id)
+                    return await self._finish(track.track_id, row, text, user_id)
             self._count(searched, "", prefetch)
             return self._result(None, None)
 
@@ -230,7 +253,7 @@ class LyricsService:
         self.counters[f"shown:{shown_source or 'none'}"] += 1
 
     async def choose(
-        self, db: Session, track: TrackInfo, source: str, song_id: str, user_id: int, wrong_source: str | None = None
+        self, track: TrackInfo, source: str, song_id: str, user_id: int, wrong_source: str | None = None
     ) -> LyricsResult:
         """A reader picked (source, song_id) as this track's lyrics.
         - For everyone: it becomes `source`'s answer for this track (a correction within
@@ -244,12 +267,19 @@ class LyricsService:
         (untimed) lyrics can be picked: when a source has only those, they beat none."""
         if source not in self._sources or (wrong_source is not None and wrong_source not in self._sources):
             raise UnknownSource(source)
-        text = await self._text(db, source, song_id)
+        text = await self._text(source, song_id)
         if not parse_lyrics(text.lrc_text, text.synced):
             raise NoLyrics(f"{source}:{song_id}")
-        begin_write(db)  # cached lyrics: the request's snapshot is still open. No await until the commit.
+        row = await run_db(lambda db: self._pick(db, track, source, song_id, text.synced, user_id, wrong_source))
+        self.counters["picks"] += 1
+        return await self._finish(track.track_id, row, text, user_id)
+
+    def _pick(
+        self, db: Session, track: TrackInfo, source: str, song_id: str, synced: bool, user_id: int, wrong_source: str | None
+    ) -> TrackMatch:
+        begin_write(db)
         row = db.get(TrackMatch, (track.track_id, source))
-        if row is None or row.manual or row.source_song_id != song_id or not text.synced:
+        if row is None or row.manual or row.source_song_id != song_id or not synced:
             # A different answer than this source's automatic match: a correction.
             # (Re-picking the automatic match itself, e.g. to switch source, changes
             # nothing for anyone else and isn't one — unless its lyrics are untimed:
@@ -263,10 +293,9 @@ class LyricsService:
         pin.source, pin.updated_at = source, time.time()
         db.add(pin)
         db.commit()
-        self.counters["picks"] += 1
-        return await self._finish(db, track.track_id, row, text, user_id)
+        return row
 
-    async def search(self, db: Session, query: str, order: list[str]) -> list[Candidate]:
+    async def search(self, query: str, order: list[str]) -> list[Candidate]:
         """Free-text search (the search screen, no Spotify track involved): each source's
         own hits in its own order, sources in `order`. A failing source is left out."""
         sources = self._ordered(order)
@@ -279,24 +308,31 @@ class LyricsService:
                 self.counters[f"error:{source.name}"] += 1
                 continue
             hits += result[:SEARCH_HITS_PER_SOURCE]
-        _known_timing(db, hits)
+        await run_db(lambda db: _known_timing(db, hits))
         return hits
 
-    async def song(self, db: Session, source: str, song_id: str, *, track_id: str = "", user_id: int | None = None) -> LyricsResult:
+    async def song(self, source: str, song_id: str, *, track_id: str = "", user_id: int | None = None) -> LyricsResult:
         """One provider song's lyrics, for the search screen and the picker's preview,
         plain ones included. Cached like any other lyrics text; touches no track's match."""
         if source not in self._sources:
             raise UnknownSource(source)
         try:
-            text = await self._text(db, source, song_id)
+            text = await self._text(source, song_id)
         except Exception as exc:
             self.counters[f"error:{source}"] += 1
             raise ProviderUnavailable(source) from exc
         if not parse_lyrics(text.lrc_text, text.synced):
             raise NoLyrics(f"{source}:{song_id}")
-        result = await self._finish(db, track_id, None, text, user_id)
+        result = await self._finish(track_id, None, text, user_id)
         result.source, result.song_id = source, song_id
         return result
+
+
+def _cached(db: Session, track_id: str) -> tuple[dict[str, TrackMatch], dict[tuple[str, str], LyricsText]]:
+    """What is stored for a track: each source's match, and those matches' lyrics."""
+    rows = {row.source: row for row in db.exec(select(TrackMatch).where(TrackMatch.spotify_track_id == track_id))}
+    found = [db.get(LyricsText, (row.source, row.source_song_id)) for row in rows.values() if row.source_song_id]
+    return rows, {(text.source, text.song_id): text for text in found if text is not None}
 
 
 def _known_timing(db: Session, hits: list[Candidate]) -> None:
@@ -308,13 +344,8 @@ def _known_timing(db: Session, hits: list[Candidate]) -> None:
 
 
 def forget_user(db: Session, user_id: int) -> None:
-    """Account deletion: drop the user's own source pins; keep their corrections (they
-    help everyone) but no longer say who made them."""
-    for pin in db.exec(select(UserTrackSource).where(UserTrackSource.user_id == user_id)):
-        db.delete(pin)
-    for row in db.exec(select(TrackMatch).where(TrackMatch.chosen_by == user_id)):
-        row.chosen_by = None
-        db.add(row)
-    for vote in db.exec(select(CantoneseVote).where(CantoneseVote.user_id == user_id)):
-        db.delete(vote)
-    db.commit()
+    """Part of account deletion, which commits: drop the user's own source pins and votes;
+    keep their corrections (they help everyone) but no longer say who made them."""
+    db.exec(delete(UserTrackSource).where(UserTrackSource.user_id == user_id))
+    db.exec(update(TrackMatch).where(TrackMatch.chosen_by == user_id).values(chosen_by=None))
+    db.exec(delete(CantoneseVote).where(CantoneseVote.user_id == user_id))

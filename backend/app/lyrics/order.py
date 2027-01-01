@@ -5,6 +5,7 @@ from sqlmodel import Session
 from app.lyrics.matching import has_cjk
 from app.lyrics.models import UserTrackSource
 from app.lyrics.service import TrackInfo
+from app.preferences.service import get_preferences
 
 
 def source_order(track: TrackInfo, preference: str, show_translation: bool) -> list[str]:
@@ -28,3 +29,9 @@ def reader_order(db: Session, user_id: int, track: TrackInfo, preference: str, s
     if pin is not None and pin.source in order:
         order = [pin.source] + [s for s in order if s != pin.source]
     return order
+
+
+def order_for(db: Session, user_id: int, track: TrackInfo) -> list[str]:
+    """reader_order with the reader's stored preferences."""
+    prefs = get_preferences(db, user_id)
+    return reader_order(db, user_id, track, prefs.lyrics_source, prefs.show_translation)

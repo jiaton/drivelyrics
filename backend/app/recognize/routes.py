@@ -4,7 +4,7 @@ from sqlmodel import Session
 from app.auth.deps import current_user
 from app.auth.models import User
 from app.auth.schemas import OkResponse
-from app.core.db import get_session
+from app.core.db import get_session, run_db
 from app.core.rate_limit import MinInterval
 from app.recognize.adapter import AuddRecognizer
 from app.recognize.ports import RecognizerError, RecognizerKeyRejected
@@ -39,7 +39,6 @@ async def recognize(
     audio: UploadFile = File(...),
     clip_ms: int = Form(ge=1000, le=20000),
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
 ):
     """A few seconds of sound from the user's microphone → the song and where it was
     when the recording started. The audio goes to AudD with the user's own key and is
@@ -49,13 +48,13 @@ async def recognize(
     data = await audio.read(MAX_AUDIO_BYTES + 1)
     if len(data) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="recording too long")
-    if not key_status(session, user.id).configured:  # before the limiter: only real calls count
+    if not (await run_db(lambda db: key_status(db, user.id))).configured:  # before the limiter: only real calls count
         raise HTTPException(status_code=409, detail="no recognition key")
     if not _limit.allow(user.id):
         raise HTTPException(status_code=429, detail="one recognition every 2 seconds")
     try:
         # Only the owner's (admin's) unmatched clips are kept, for diagnosing recognition.
-        return await service.recognize(session, user.id, data, audio.filename or "clip.webm", clip_ms, keep_failures=user.role == "admin")
+        return await service.recognize(user.id, data, audio.filename or "clip.webm", clip_ms, keep_failures=user.role == "admin")
     except NoKey:
         raise HTTPException(status_code=409, detail="no recognition key")
     except RecognizerKeyRejected as exc:

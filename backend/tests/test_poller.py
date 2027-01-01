@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from app.spotify import poller as spotify_service
 from app.core.nowplaying import DISCONNECTED, RESUBSCRIBE, NowPlaying
@@ -19,14 +20,14 @@ class FakeAccounts:
     def load_token(self, user_id):
         return self.tokens.get(user_id)
 
-    def save_token(self, user_id, bundle):
+    def refresh_token(self, user_id, used, bundle):
         self.tokens[user_id] = (bundle.access_token, bundle.refresh_token, 9e12)
 
     def expire_token(self, user_id):
         a, r, _ = self.tokens[user_id]
         self.tokens[user_id] = (a, r, 0)
 
-    def drop_token(self, user_id):
+    def drop_token(self, user_id, refused):
         self.tokens.pop(user_id, None)
         self.dropped.append(user_id)
 
@@ -89,6 +90,19 @@ async def test_refused_refresh_drops_the_link_and_tells_the_screen():
     _, queue = registry.subscribe(1)
     assert await asyncio.wait_for(queue.get(), 1) == DISCONNECTED
     assert accounts.dropped == [1]
+
+
+async def test_a_refused_refresh_reaches_the_screen_even_if_the_token_cannot_be_dropped():
+    spotify, accounts = FakeSpotify(), FakeAccounts([1])
+    accounts.tokens[1] = ("access", "refresh", 0)
+    spotify.refresh_fails = True
+
+    def locked(user_id, refused):
+        raise OperationalError("DELETE", {}, Exception("database is locked"))
+
+    accounts.drop_token = locked
+    _, queue = PollerRegistry(spotify, accounts).subscribe(1)
+    assert await asyncio.wait_for(queue.get(), 1) == DISCONNECTED
 
 
 async def test_access_token_rejected_early_is_refreshed_not_dropped():

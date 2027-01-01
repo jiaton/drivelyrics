@@ -2,6 +2,7 @@ import asyncio
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
 from app.auth.service import create_session, user_for_dev_login
@@ -194,10 +195,10 @@ async def test_global_miss_ceiling_refuses_only_addresses_that_missed(owner):
     gate = service.admission
     for i in range(300):  # a campaign from many addresses fills the global ceiling
         with pytest.raises(admission.UnknownCode):
-            gate.join(f"10.0.{i // 250}.{i % 250}", "ZZZZZZ")
+            await gate.join(f"10.0.{i // 250}.{i % 250}", "ZZZZZZ")
     with pytest.raises(admission.Throttled):
-        gate.join("10.0.0.1", "ZZZZZZ")  # one that missed: refused
-    assert gate.join("192.0.2.44", invite.code).state == "active"  # a new visitor still gets in
+        await gate.join("10.0.0.1", "ZZZZZZ")  # one that missed: refused
+    assert (await gate.join("192.0.2.44", invite.code)).state == "active"  # a new visitor still gets in
 
 
 async def test_ipv6_visitors_share_a_budget_per_64(owner):
@@ -205,11 +206,11 @@ async def test_ipv6_visitors_share_a_budget_per_64(owner):
     gate = service.admission
     for i in range(10):
         with pytest.raises(admission.UnknownCode):
-            gate.join(f"2001:db8:1:2::{i + 1:x}", "ZZZZZZ")
+            await gate.join(f"2001:db8:1:2::{i + 1:x}", "ZZZZZZ")
     with pytest.raises(admission.Throttled):
-        gate.join("2001:db8:1:2:ffff::9", "ZZZZZZ")
+        await gate.join("2001:db8:1:2:ffff::9", "ZZZZZZ")
     with pytest.raises(admission.UnknownCode):
-        gate.join("2001:db8:1:3::1", "ZZZZZZ")
+        await gate.join("2001:db8:1:3::1", "ZZZZZZ")
 
 
 def test_host_clock_samples_are_throttled_before_the_session_lookup(app_client):
@@ -235,6 +236,13 @@ def owner():
 
 def model_start(value):
     return RoomStart.model_validate({"tab_id": TAB, "presentation": value})
+
+
+async def until(condition):
+    """The room follows its source in a task of its own, which reads the DB in a thread."""
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.002)
 
 
 def search_value(mode="search"):
@@ -267,16 +275,16 @@ async def test_search_restoration_listen_volatile_and_live_offset(owner, cached_
     await service.runtime.stop()
 
     restarted = RoomService()
-    grant = restarted.admission.join("fixture", invite.code).grant
-    _, row = restarted.admission.read(grant)
-    room = restarted.runtime.get(row)
+    grant = (await restarted.admission.join("fixture", invite.code)).grant
+    _, row = await restarted.admission.read(grant)
+    room = await restarted.runtime.get(row)
     guest = room.add_guest("guest", now_ms() + 10_000)
     await room.resolve
     from app.preferences.models import UserPreferences
     with Session(engine) as db:
         db.add(UserPreferences(user_id=owner.id, sync_offset_ms=500))
         db.commit()
-    room.tick()
+    await room.tick()
     assert room.snapshot.host_offset_ms == 500
     assert room.snapshot.anchor == snap.anchor
     assert room.snapshot.lyrics_revision != first_revision
@@ -285,15 +293,15 @@ async def test_search_restoration_listen_volatile_and_live_offset(owner, cached_
         **fence(invite.model_dump()), "presentation": search_value("listen"),
     }))
     assert room.snapshot.mode == "listen" and room.snapshot.anchor
-    assert not restarted.current(owner, TAB).needs_listen_anchor
+    assert not (await restarted.current(owner, TAB)).needs_listen_anchor
     assert restarted.store.get(room_id).search_anchor is None
     room.remove_guest("guest", guest)
     await restarted.runtime.stop()
 
     after_restart = RoomService()
-    assert after_restart.current(owner, TAB).needs_listen_anchor
-    _, row = after_restart.admission.read(grant)
-    assert after_restart.runtime.get(row).snapshot.anchor is None
+    assert (await after_restart.current(owner, TAB)).needs_listen_anchor
+    _, row = await after_restart.admission.read(grant)
+    assert (await after_restart.runtime.get(row)).snapshot.anchor is None
     await after_restart.runtime.stop()
 
 
@@ -303,7 +311,7 @@ async def test_one_upstream_per_host_replacement_switch_and_restart(owner, monke
     released = []
     buses = {"spotify": Broadcaster(), "feed": Broadcaster()}
 
-    def subscribe(user_id, source):
+    async def subscribe(user_id, source):
         subscribed.append((user_id, source))
         bus = buses[source]
         queue = bus.subscribe()
@@ -320,13 +328,14 @@ async def test_one_upstream_per_host_replacement_switch_and_restart(owner, monke
     monkeypatch.setattr(upstream, "subscribe", subscribe)
     monkeypatch.setattr(runtime.lyrics, "automatic", no_lyrics)
     invite = await service.create(owner, model_start({"mode": "live", "source": "spotify"}))
-    grant = service.admission.join("fixture", invite.code).grant
+    grant = (await service.admission.join("fixture", invite.code)).grant
     assert subscribed == []
-    _, row = service.admission.read(grant)
-    room = service.runtime.get(row)
+    _, row = await service.admission.read(grant)
+    room = await service.runtime.get(row)
     first = room.add_guest("tab-0", now_ms() + 30_000)
     for i in range(1, 20):
         room.add_guest(f"tab-{i}", now_ms() + 30_000)
+    await until(lambda: room.release)
     assert subscribed == [(owner.id, "spotify")]
     with pytest.raises(runtime.RoomFull):
         room.add_guest("new-tab", now_ms() + 30_000)
@@ -335,19 +344,22 @@ async def test_one_upstream_per_host_replacement_switch_and_restart(owner, monke
     assert room.guests["tab-0"] is replacement and room.snapshot.viewer_count == 20
 
     buses["spotify"].publish(RESUBSCRIBE)
-    await asyncio.sleep(0)
+    await until(lambda: released)
     assert released == [("spotify", "grace")]
     # The real Spotify registry gives the next consumer a fresh broadcaster after RESUBSCRIBE.
     buses["spotify"] = Broadcaster()
-    room.tick()
+    await room.tick()
+    await until(lambda: room.release)
     assert subscribed[-1] == (owner.id, "spotify") and len(subscribed) == 2
     await service.present(owner, RoomPresentationUpdate.model_validate({
         **fence(invite.model_dump()), "presentation": {"mode": "live", "source": "feed"},
     }))
-    assert released[-1] == ("spotify", "switch") and subscribed[-1] == (owner.id, "feed")
+    assert released[-1] == ("spotify", "switch")
+    await until(lambda: room.release)
+    assert subscribed[-1] == (owner.id, "feed")
     buses["spotify"].publish(NowPlaying(True, "old", "old", "", None, 20_000, 0, now_ms() / 1000))
     buses["feed"].publish(NowPlaying(True, "new", "new", "", None, 20_000, 0, now_ms() / 1000, source="feed"))
-    await asyncio.sleep(0)
+    await until(lambda: room.snapshot.track)
     assert room.snapshot.track.id == "new"
     assert room.snapshot.epoch > invite.room.epoch
     for tab, viewer in list(room.guests.items()):
@@ -357,29 +369,30 @@ async def test_one_upstream_per_host_replacement_switch_and_restart(owner, monke
 
     before = len(subscribed)
     restarted = RoomService()
-    _, row = restarted.admission.read(grant)
+    _, row = await restarted.admission.read(grant)
     assert len(subscribed) == before
-    restored = restarted.runtime.get(row)
+    restored = await restarted.runtime.get(row)
     restored.add_guest("new", now_ms() + 30_000)
     restored.add_guest("another", now_ms() + 30_000)
+    await until(lambda: restored.release)
     assert subscribed[before:] == [(owner.id, "feed")]
-    restarted.end(owner, RoomFence.model_validate(fence(invite.model_dump(), 2)))
+    await restarted.end(owner, RoomFence.model_validate(fence(invite.model_dump(), 2)))
     assert released[-1] == ("feed", "now") and restored.snapshot.availability == "ended"
 
 
 async def test_grant_renewal_and_room_deadline(owner, monkeypatch):
     service = RoomService()
     invite = await service.create(owner, model_start(WAITING))
-    initial = service.admission.join("fixture", invite.code)
+    initial = await service.admission.join("fixture", invite.code)
     original = verify(initial.grant)
     monkeypatch.setattr(admission, "now_ms", lambda: initial.expires_at_ms + 1)
     with pytest.raises(admission.InvalidGrant):
-        service.admission.read(initial.grant)
-    refreshed = service.admission.refresh("fixture", initial.grant)
+        await service.admission.read(initial.grant)
+    refreshed = await service.admission.refresh("fixture", initial.grant)
     assert verify(refreshed.grant).tab_id == original.tab_id
     monkeypatch.setattr(admission, "now_ms", lambda: invite.room.expires_at_ms)
-    assert service.admission.refresh("fixture", refreshed.grant).state == "ended"
-    assert service.admission.join("fixture", invite.code).state == "ended"
+    assert (await service.admission.refresh("fixture", refreshed.grant)).state == "ended"
+    assert (await service.admission.join("fixture", invite.code)).state == "ended"
     monkeypatch.setattr(store, "now_ms", lambda: invite.room.expires_at_ms)
     service.store.sweep()
     row = service.store.get(invite.room.id)
@@ -406,7 +419,10 @@ async def test_live_host_offset_adds_the_owners_timing_for_the_shown_track(owner
         return None
 
     bus = Broadcaster()
-    monkeypatch.setattr(upstream, "subscribe", lambda user_id, source: (bus.subscribe(), lambda stop: None))
+    async def subscribe(user_id, source):
+        return bus.subscribe(), lambda stop: None
+
+    monkeypatch.setattr(upstream, "subscribe", subscribe)
     monkeypatch.setattr(runtime.lyrics, "automatic", no_lyrics)
     with Session(engine) as db:
         db.add(UserPreferences(user_id=owner.id, sync_offset_ms=500))
@@ -414,27 +430,40 @@ async def test_live_host_offset_adds_the_owners_timing_for_the_shown_track(owner
         set_track_offset(db, owner.id, "feed:aligned", 1_250)
     service = RoomService()
     invite = await service.create(owner, model_start({"mode": "live", "source": "feed"}))
-    _, row = service.admission.read(service.admission.join("fixture", invite.code).grant)
-    room = service.runtime.get(row)
+    _, row = await service.admission.read((await service.admission.join("fixture", invite.code)).grant)
+    room = await service.runtime.get(row)
     room.add_guest("tab", now_ms() + 30_000)
 
-    def play(track_id):
+    async def play(track_id):
         bus.publish(NowPlaying(True, track_id, track_id, "a", None, 200_000, 1_000, now_ms() / 1000, source="feed"))
+        await until(lambda: room.snapshot.track and room.snapshot.track.id == track_id)
 
-    play("feed:aligned")
-    await asyncio.sleep(0)
-    assert room.snapshot.host_offset_ms == 1_750  # with the frame, not a tick later
-    play("feed:other")
-    await asyncio.sleep(0)
+    await play("feed:aligned")
+    assert room.snapshot.host_offset_ms == 1_750  # in the snapshot with the frame, not a tick later
+    await play("feed:other")
     assert room.snapshot.host_offset_ms == 500
-    play("feed:aligned")
-    await asyncio.sleep(0)
+    await play("feed:aligned")
     with Session(engine) as db:
         set_track_offset(db, owner.id, "feed:aligned", -300)
-    room.tick()
+    await room.tick()
     assert room.snapshot.host_offset_ms == 200
     await service.present(owner, RoomPresentationUpdate.model_validate({
         **fence(invite.model_dump()), "presentation": search_value(),
     }))
     assert room.snapshot.host_offset_ms == 500  # Search: the global only
     await service.runtime.stop()
+
+
+async def test_maintenance_goes_on_after_a_sweep_that_fails(monkeypatch):
+    runtimes, sweeps = RoomService().runtime, []
+
+    def sweep():
+        sweeps.append(1)
+        if len(sweeps) == 1:
+            raise OperationalError("DELETE", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(runtimes.store, "sweep", sweep)
+    monkeypatch.setattr("app.rooms.runtime.CHECK_SECONDS", 0)
+    task = asyncio.create_task(runtimes.maintain())
+    await until(lambda: len(sweeps) >= 2)
+    task.cancel()

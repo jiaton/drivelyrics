@@ -5,22 +5,17 @@ coming up next in a watched Spotify session (spotify/poller.py)."""
 
 import logging
 
-from sqlmodel import Session
-
-from app.core.db import engine
-from app.lyrics.order import reader_order
+from app.core.db import run_db
+from app.lyrics.order import order_for
 from app.lyrics.service import LyricsService, TrackInfo
-from app.preferences.service import get_preferences
 
 log = logging.getLogger(__name__)
 
 
 async def warm(service: LyricsService, user_id: int, tracks: list[TrackInfo]) -> None:
     for track in tracks:
-        with Session(engine) as db:
-            prefs = get_preferences(db, user_id)
-            order = reader_order(db, user_id, track, prefs.lyrics_source, prefs.show_translation)
-            # Per-track lock inside: if the screen asks for it meanwhile, it waits for
-            # this lookup instead of starting its own. Already-cached tracks cost no
-            # provider request.
-            await service.get_lyrics(db, track, order, user_id, prefetch=True)
+        order = await run_db(lambda db: order_for(db, user_id, track))
+        # Per-track lock inside: if the screen asks for it meanwhile, it waits for
+        # this lookup instead of starting its own. Already-cached tracks cost no
+        # provider request.
+        await service.get_lyrics(track, order, user_id, prefetch=True)

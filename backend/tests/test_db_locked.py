@@ -24,11 +24,11 @@ from app.lyrics import routes as lyrics_routes
 from app.lyrics.cantonese import is_cantonese
 from app.lyrics.models import LyricsText, TrackMatch
 from app.lyrics.service import LyricsService
-from app.nowplaying import routes as nowplaying_routes
+from app.nowplaying import service as nowplaying_service
 from app.preferences import routes as preferences_routes
 from app.preferences.models import UserPreferences
 from app.preferences.schemas import PreferencesUpdate
-from app.preferences.service import get_preferences, set_track_offset, track_offset, update_preferences
+from app.preferences.service import get_preferences, set_now_playing_source, set_track_offset, track_offset, update_preferences
 from tests.conftest import sign_in
 from tests.test_lyrics_service import CANTO_LRC, RomanizingSource
 
@@ -50,10 +50,10 @@ def new_user(email):
 
 def after_another_commit(service_function):
     """`service_function(db, user_id, …)`, called once another connection has committed
-    past what the request (its session and user lookup) already read."""
+    past what the session has already read."""
 
     def call(db, user_id, *args):
-        assert db.in_transaction()
+        db.get(User, user_id)
         other_connection_writes(user_id)
         return service_function(db, user_id, *args)
 
@@ -96,14 +96,7 @@ def test_choosing_the_source_survives_another_connections_commit(app_client, mon
     sign_in(client, "locked-source@example.com")
     client.get("/api/preferences")  # the row exists
     client.post("/api/feed/tokens", json={"name": "KTV"})
-    select = nowplaying_routes.sources.select
-
-    def after_another_commit(db, uid, source):
-        assert db.in_transaction()  # the request already read (its session and user)
-        other_connection_writes(uid)
-        return select(db, uid, source)
-
-    monkeypatch.setattr(nowplaying_routes.sources, "select", after_another_commit)
+    monkeypatch.setattr(nowplaying_service, "set_now_playing_source", after_another_commit(set_now_playing_source))
     response = client.put("/api/now-playing/source", json={"source": "feed"})
     assert response.status_code == 200 and response.json()["selected"] == "feed"
     assert client.get("/api/now-playing/sources").json()["selected"] == "feed"
@@ -298,7 +291,7 @@ def test_a_session_is_let_in_when_its_touch_cannot_be_written(caplog):
     with Session(engine) as holder, Session(impatient) as db, caplog.at_level(logging.WARNING):
         begin_write(holder)
         user, _ = auth_service.resolve_session(db, token)
-        assert user.id == user_id
+    assert user.id == user_id and user.role == "user"  # also once its session is closed
     assert last_seen(user_id) == [0]
     assert "last use" in caplog.text
     assert token not in caplog.text and auth_service._hash(token)[:16] not in caplog.text
@@ -340,17 +333,17 @@ async def test_rereading_a_romanization_holds_no_snapshot_while_it_waits():
     with Session(engine) as db:
         db.add(LyricsText(source="netease", song_id="locked-rom", lrc_text=CANTO_LRC, synced=True, tlyric_text="", romanized=None, fetched_at=0))
         db.commit()
-
-        class Provider(RomanizingSource):
-            async def fetch_raw_lyric(self, song_id):
-                assert not db.in_transaction()
-                other_connection_writes(user_id)
-                return await super().fetch_raw_lyric(song_id)
-
         text = db.get(LyricsText, ("netease", "locked-rom"))
-        provider = Provider("netease", romanized=True)
-        assert await is_cantonese(db, {"netease": provider}, "", text)
-        assert provider.fetch_calls == ["locked-rom"]
+
+    class Provider(RomanizingSource):
+        async def fetch_raw_lyric(self, song_id):
+            assert engine.pool.checkedout() == 0
+            other_connection_writes(user_id)
+            return await super().fetch_raw_lyric(song_id)
+
+    provider = Provider("netease", romanized=True)
+    assert await is_cantonese({"netease": provider}, "", text)
+    assert provider.fetch_calls == ["locked-rom"]
     with Session(engine) as db:
         assert db.get(LyricsText, ("netease", "locked-rom")).romanized is True
 

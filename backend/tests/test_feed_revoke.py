@@ -15,7 +15,7 @@ from app.core.db import engine, init_db
 from app.feed.deps import feed_user
 from app.feed.routes import events, feeds, revoke_token, store
 from app.nowplaying.routes import feed_forget_me
-from app.spotify.routes import accounts, pollers
+from app.spotify.routes import pollers
 
 
 @pytest.fixture
@@ -56,8 +56,7 @@ async def by_the_user(user, token, row):
 
 
 async def by_deleting_the_account(user, token, row):
-    with Session(engine) as db:
-        delete_account(db, user.id, accounts, pollers, store, feeds)
+    await delete_account(user.id, pollers, feeds)
 
 
 REVOKE = [by_the_receiver, by_the_user, by_deleting_the_account]
@@ -73,7 +72,7 @@ async def refused(token):
 async def test_revoking_the_last_token_ends_its_streams_with_nothing_more_sent(user, revoke):
     token, row = store.create_token(user.id, "KTV")
     waiting, unread = await connect(user, token), await connect(user, token)
-    feed, screen = feeds.subscribe_screen(user.id)  # a scheduler runs: it sends "fetch" …
+    feed, screen = await feeds.subscribe_screen(user.id)  # a scheduler runs: it sends "fetch" …
     first = await asyncio.wait_for(anext(waiting), 2)
     assert first["event"] == "fetch"
     pending = asyncio.create_task(rest(waiting))  # connected and waiting for the next event
@@ -94,7 +93,7 @@ async def test_another_tokens_stream_stays_open(user, revoke):
     token, row = store.create_token(user.id, "KTV")
     other, _ = store.create_token(user.id, "Home Assistant")
     gone, kept = await connect(user, token), await connect(user, other)
-    feed, screen = feeds.subscribe_screen(user.id)
+    feed, screen = await feeds.subscribe_screen(user.id)
     assert (await asyncio.wait_for(anext(kept), 2))["event"] == "fetch"
 
     await revoke(user, token, row)
@@ -116,4 +115,23 @@ async def test_a_token_revoked_while_its_stream_was_being_opened_gets_401(user):
     await by_the_user(user, token, row)  # … then revoked
     with pytest.raises(HTTPException) as error:
         await events(user_id=user_id, authorization=bearer(token))
-    assert error.value.status_code == 401 and not feeds.feed(user.id).receivers
+    assert error.value.status_code == 401 and not (await feeds.feed(user.id)).receivers
+
+
+async def test_a_token_revoked_between_the_check_and_the_attaching_gets_no_stream(user, monkeypatch):
+    token, row = store.create_token(user.id, "KTV")
+    authorization, user_id = bearer(token), feed_user(bearer(token))
+    find_feed = feeds.feed
+
+    async def revoked_meanwhile(wanted):
+        feed = await find_feed(wanted)
+        if store.token_id(token) is not None:
+            await revoke_token(row.id, user=user)  # finds no stream of this token to close yet
+        return feed
+
+    monkeypatch.setattr(feeds, "feed", revoked_meanwhile)
+    with pytest.raises(HTTPException) as caught:
+        await events(user_id=user_id, authorization=authorization)
+    monkeypatch.undo()
+    assert caught.value.status_code == 401
+    assert not (await feeds.feed(user.id)).receivers

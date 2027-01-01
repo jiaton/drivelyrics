@@ -300,7 +300,10 @@ async function room(browsers) {
   const guest = await (await browsers[1].newContext(VIEWPORTS.phone)).newPage();
   guest.on("pageerror", (e) => errors.push(e.message));
   await guest.goto(url(`/r/${code}`));
-  await activeText(guest, line(3)).waitFor();
+  await guest.locator(".lyrics-line.active").first().waitFor();
+  // Sharing and joining took a few seconds, line 3 may be over: the same position again.
+  await push(WHEEL, 10_000);
+  await Promise.all([host, guest].map((page) => activeText(page, line(3)).waitFor()));
 
   // Align on the host: tap line 5 half a second after line 4 → song ≈ 17 − 13.5 − 0.5 = +3.0 s.
   const t4 = await whenActive(host, line(4));

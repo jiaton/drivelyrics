@@ -1,10 +1,9 @@
 from fastapi import Depends, HTTPException, Request
-from sqlmodel import Session
 
 from app.auth.models import User
 from app.auth.service import COOKIE_MAX_AGE, COOKIE_NAME, resolve_session
 from app.core.config import settings
-from app.core.db import get_session
+from app.core.db import new_session
 
 
 def session_cookie_header(token: str, max_age: int = COOKIE_MAX_AGE) -> str:
@@ -25,11 +24,14 @@ def client_ip(request: Request) -> str:
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "")
 
 
-def optional_user(request: Request, db: Session = Depends(get_session)) -> User | None:
+def optional_user(request: Request) -> User | None:
+    """With a DB session of its own, closed before the route runs: a connection held here
+    for the whole request (an event stream lasts for hours) is one the route then can't get."""
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         return None
-    resolved = resolve_session(db, token)
+    with new_session() as db:
+        resolved = resolve_session(db, token)
     if resolved is None:
         return None
     user, refresh = resolved

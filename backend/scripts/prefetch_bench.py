@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import uvicorn  # noqa: E402
 from fastapi import Depends, Request  # noqa: E402
 from fastapi.responses import JSONResponse, Response  # noqa: E402
+from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from app.auth.deps import current_user  # noqa: E402
 from app.auth.models import User  # noqa: E402
@@ -82,9 +83,9 @@ def track_json(i: int) -> dict:
 
 
 @app.post("/api/__bench/link")
-def bench_link(user: User = Depends(current_user)):
-    accounts.save_app(user.id, "0" * 32, "1" * 32)
-    accounts.save_token(user.id, TokenBundle("bench-access", "bench-refresh", 10 * 365 * 86400))
+async def bench_link(user: User = Depends(current_user)):
+    await run_in_threadpool(accounts.save_app, user.id, "0" * 32, "1" * 32)
+    await run_in_threadpool(accounts.save_token, user.id, TokenBundle("bench-access", "bench-refresh", 10 * 365 * 86400))
     pollers.restart(user.id)
     return {"ok": True}
 

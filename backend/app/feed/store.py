@@ -1,5 +1,6 @@
 """The feed's persistent state: tokens, settings, monthly usage. Opens its own DB
-sessions, like SpotifyAccounts, because the scheduler runs outside any request."""
+sessions, like SpotifyAccounts, because the scheduler runs outside any request. All of
+it is sync: call it from a sync route, or through run_in_threadpool (core/db.run_db)."""
 
 import hashlib
 import logging
@@ -8,8 +9,9 @@ import time
 from dataclasses import dataclass
 
 from sqlalchemy.exc import OperationalError
-from sqlmodel import Session, select, update
+from sqlmodel import Session, delete, func, select, update
 
+from app.auth.models import User
 from app.core.crypto import decrypt, encrypt
 from app.core.db import begin_write, engine
 from app.feed.models import FeedSettings, FeedToken, FeedUsage
@@ -31,6 +33,12 @@ class Webhook:
     url: str
     secret: str
     paused: bool
+
+
+def webhook_of(row: FeedSettings) -> Webhook | None:
+    if not row.webhook_url_enc:
+        return None
+    return Webhook(decrypt(row.webhook_url_enc), decrypt(row.webhook_secret_enc), row.webhook_paused)
 
 
 def _hash(token: str) -> str:
@@ -62,14 +70,15 @@ class FeedStore:
         with Session(engine) as db:
             return db.exec(select(FeedToken.id).where(FeedToken.user_id == user_id)).first() is not None
 
-    def revoke_token(self, user_id: int, token_id: int) -> bool:
+    def revoke_token(self, user_id: int, token_id: int) -> int | None:
+        """How many tokens the user has left; None if this isn't one of theirs (someone
+        else's token: as if absent)."""
         with Session(engine) as db:
-            row = db.get(FeedToken, token_id)
-            if row is None or row.user_id != user_id:  # someone else's token: as if absent
-                return False
-            db.delete(row)
+            begin_write(db)
+            gone = db.exec(delete(FeedToken).where(FeedToken.id == token_id, FeedToken.user_id == user_id)).rowcount
+            left = db.exec(select(func.count()).select_from(FeedToken).where(FeedToken.user_id == user_id)).one()
             db.commit()
-            return True
+            return left if gone else None
 
     def token_id(self, token: str) -> int | None:
         if not token.startswith(TOKEN_PREFIX):
@@ -111,6 +120,10 @@ class FeedStore:
             db.rollback()
             log.warning("could not record the last use of feed token %s", token_id)
 
+    def user_exists(self, user_id: int) -> bool:
+        with Session(engine) as db:
+            return db.get(User, user_id) is not None
+
     def settings(self, user_id: int) -> FeedSettings:
         with Session(engine) as db:
             return db.get(FeedSettings, user_id) or FeedSettings(user_id=user_id)
@@ -127,15 +140,13 @@ class FeedStore:
             return row
 
     def webhook(self, user_id: int) -> Webhook | None:
-        row = self.settings(user_id)
-        if not row.webhook_url_enc:
-            return None
-        return Webhook(decrypt(row.webhook_url_enc), decrypt(row.webhook_secret_enc), row.webhook_paused)
+        return webhook_of(self.settings(user_id))
 
     def set_webhook(self, user_id: int, url: str) -> str | None:
         """Saves the URL and un-pauses it. Returns a new signing secret if there wasn't
         one yet (shown to the user once), else None (the existing secret stays)."""
         with Session(engine) as db:
+            begin_write(db)
             row = db.get(FeedSettings, user_id) or FeedSettings(user_id=user_id)
             new_secret = None
             if not row.webhook_secret_enc:
@@ -149,6 +160,7 @@ class FeedStore:
 
     def rotate_webhook_secret(self, user_id: int) -> str:
         with Session(engine) as db:
+            begin_write(db)
             row = db.get(FeedSettings, user_id) or FeedSettings(user_id=user_id)
             secret = secrets.token_urlsafe(32)
             row.webhook_secret_enc = encrypt(secret)
@@ -157,41 +169,31 @@ class FeedStore:
             return secret
 
     def clear_webhook(self, user_id: int) -> None:
-        with Session(engine) as db:
-            row = db.get(FeedSettings, user_id)
-            if row is not None:
-                row.webhook_url_enc = row.webhook_secret_enc = ""
-                row.webhook_paused = False
-                db.add(row)
-                db.commit()
+        self._update_settings_row(
+            FeedSettings.user_id == user_id, webhook_url_enc="", webhook_secret_enc="", webhook_paused=False
+        )
 
-    def pause_webhook(self, user_id: int) -> None:
+    def pause_webhook(self, failing: FeedSettings) -> None:
+        """`failing`: the settings its deliveries were made with. A webhook the user has
+        saved again since stays on."""
+        self._update_settings_row(
+            FeedSettings.user_id == failing.user_id, FeedSettings.webhook_url_enc == failing.webhook_url_enc, webhook_paused=True
+        )
+
+    @staticmethod
+    def _update_settings_row(*where, **values) -> None:
         with Session(engine) as db:
-            row = db.get(FeedSettings, user_id)
-            if row is not None:
-                row.webhook_paused = True
-                db.add(row)
-                db.commit()
+            begin_write(db)
+            db.exec(update(FeedSettings).where(*where).values(**values))
+            db.commit()
 
     def fetches(self, user_id: int, month: str) -> int:
         with Session(engine) as db:
             row = db.get(FeedUsage, (user_id, month))
             return row.fetches if row else 0
 
-    def count_fetch(self, user_id: int, month: str) -> int:
-        with Session(engine) as db:
-            row = db.get(FeedUsage, (user_id, month)) or FeedUsage(user_id=user_id, month=month, fetches=0)
-            row.fetches += 1
-            db.add(row)
-            db.commit()
-            return row.fetches
 
-    def delete_user(self, user_id: int) -> None:
-        with Session(engine) as db:
-            for model in (FeedToken, FeedUsage):
-                for row in db.exec(select(model).where(model.user_id == user_id)):
-                    db.delete(row)
-            row = db.get(FeedSettings, user_id)
-            if row is not None:
-                db.delete(row)
-            db.commit()
+def forget_user(db: Session, user_id: int) -> None:
+    """Part of account deletion, which commits."""
+    for model in (FeedToken, FeedUsage, FeedSettings):
+        db.exec(delete(model).where(model.user_id == user_id))

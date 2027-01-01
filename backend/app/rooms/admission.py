@@ -2,6 +2,8 @@
 
 import ipaddress
 
+from starlette.concurrency import run_in_threadpool
+
 from app.core.rate_limit import Window
 from app.rooms.models import Room
 from app.rooms.schemas import RoomJoin
@@ -65,40 +67,44 @@ class RoomAdmission:
         grant, until = issue(row.id, row.expires_at_ms, now, tab_id=tab)
         return RoomJoin(state="active", grant=grant, expires_at_ms=until)
 
-    def join(self, ip: str, code: str) -> RoomJoin:
+    async def join(self, ip: str, code: str) -> RoomJoin:
         ip = visitor(ip)
         self.limit(self.checks, ip, 60)
-        missed = self.ip_misses.count(ip)
-        # Past the global ceiling only addresses that have already missed are refused:
-        # a guessing campaign can't lock everyone else out of their rooms.
-        if missed >= self.ip_misses_limit or (missed and self.misses.full("global")):
-            raise Throttled(600)
+        self._check_misses(ip)
         key = code_hash(code)
-        row = self.store.lookup(key) if key else None
+        row = await run_in_threadpool(self.store.lookup, key) if key else None
+        self._check_misses(ip)  # guesses sent side by side must not all be answered
         if row is None:
             self.ip_misses.add(ip)
             self.misses.add("global")
             raise UnknownCode
         return self.result(row)
 
+    def _check_misses(self, ip: str) -> None:
+        missed = self.ip_misses.count(ip)
+        # Past the global ceiling only addresses that have already missed are refused:
+        # a guessing campaign can't lock everyone else out of their rooms.
+        if missed >= self.ip_misses_limit or (missed and self.misses.full("global")):
+            raise Throttled(600)
+
     def host_time(self, ip: str) -> None:
         self.limit(self.host_times, visitor(ip), 60)
 
-    def read(self, token: str, *, refresh: bool = False) -> tuple[GuestGrant, Room | None]:
+    async def read(self, token: str, *, refresh: bool = False) -> tuple[GuestGrant, Room | None]:
         grant = verify(token)
         if grant is None:
             raise InvalidGrant
         now = now_ms()
         if now >= grant.room_until_ms:
             return grant, None
-        row = self.store.get(grant.room_id)
+        row = await run_in_threadpool(self.store.get, grant.room_id)
         if not active(row, now) or row.expires_at_ms != grant.room_until_ms:
             return grant, None
         if not refresh and now >= grant.until_ms:
             raise InvalidGrant
         return grant, row
 
-    def refresh(self, ip: str, token: str) -> RoomJoin:
+    async def refresh(self, ip: str, token: str) -> RoomJoin:
         self.limit(self.refreshes, visitor(ip), 60)
-        grant, row = self.read(token, refresh=True)
+        grant, row = await self.read(token, refresh=True)
         return self.result(row, grant.tab_id)

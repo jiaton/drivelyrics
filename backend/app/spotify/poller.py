@@ -9,6 +9,8 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from starlette.concurrency import run_in_threadpool
+
 from app.core.config import settings
 from app.core.nowplaying import DISCONNECTED, RESUBSCRIBE, Broadcaster
 from app.spotify.ports import QueuedTrack, SpotifyAuthError, SpotifyClientPort, SpotifyCredentials, SpotifyRateLimited
@@ -81,14 +83,24 @@ class UserPoller:
         self._warm_tasks: set[asyncio.Task] = set()  # lyrics lookups under way
 
     async def _access_token(self, creds: SpotifyCredentials) -> str | None:
-        stored = self._accounts.load_token(self.user_id)
+        stored = await run_in_threadpool(self._accounts.load_token, self.user_id)
         if stored is None:
             return None
         access, refresh, expires_at = stored
         if expires_at - time.time() > 30:
             return access
-        bundle = await self._client.refresh(creds, refresh)
-        self._accounts.save_token(self.user_id, bundle)
+        try:
+            bundle = await self._client.refresh(creds, refresh)
+        except SpotifyAuthError:
+            # Revoked access, rotated secret, deleted app. Drop the token so the UI asks to
+            # reconnect; should that fail, the next poller's refresh is refused again.
+            log.warning("spotify refresh for user %s refused; dropping token", self.user_id)
+            try:
+                await run_in_threadpool(self._accounts.drop_token, self.user_id, refresh)
+            except Exception:
+                log.exception("dropping the token of user %s failed", self.user_id)
+            return None
+        await run_in_threadpool(self._accounts.refresh_token, self.user_id, refresh, bundle)
         return bundle.access_token
 
     async def run(self) -> None:
@@ -110,7 +122,7 @@ class UserPoller:
 
     async def _look_ahead(self, track_id: str) -> None:
         await asyncio.sleep(self._gate.ready_in(time.monotonic()))
-        stored = self._accounts.load_token(self.user_id)
+        stored = await run_in_threadpool(self._accounts.load_token, self.user_id)
         if stored is None or stored[2] - time.time() < 30:
             return  # refreshing is the poll's job; this track goes without
         self._gate.last_at = time.monotonic()
@@ -152,7 +164,7 @@ class UserPoller:
             else:
                 idle_since = None
             try:
-                creds = self._accounts.credentials(self.user_id)
+                creds = await run_in_threadpool(self._accounts.credentials, self.user_id)
                 access_token = await self._access_token(creds) if creds else None
                 if access_token is None:
                     self.broadcaster.publish(DISCONNECTED)
@@ -161,8 +173,8 @@ class UserPoller:
                     state = await self._client.get_currently_playing(access_token)
                 except SpotifyAuthError:
                     # Access token refused before its expiry: force a refresh next turn.
-                    # A refresh Spotify refuses too is final (handled below).
-                    self._accounts.expire_token(self.user_id)
+                    # A refresh Spotify refuses too is final (_access_token).
+                    await run_in_threadpool(self._accounts.expire_token, self.user_id)
                     await asyncio.sleep(REJECTED_RETRY_SECONDS)
                     continue
                 if state is not None:
@@ -171,13 +183,6 @@ class UserPoller:
                 await asyncio.sleep(settings.poll_interval_seconds if state and state.is_playing else IDLE_POLL_SECONDS)
             except asyncio.CancelledError:
                 raise
-            except SpotifyAuthError:
-                # Only the token endpoint gets here: revoked access, rotated secret,
-                # deleted app. Drop the token so the UI asks to reconnect.
-                log.warning("spotify refresh for user %s refused; dropping token", self.user_id)
-                self._accounts.drop_token(self.user_id)
-                self.broadcaster.publish(DISCONNECTED)
-                return
             except Exception:
                 # Transient Spotify/network hiccup — back off and keep polling.
                 log.exception("now-playing poll failed for user %s", self.user_id)

@@ -7,9 +7,12 @@ import time
 from dataclasses import dataclass
 from functools import partial
 
+from starlette.concurrency import run_in_threadpool
+
 from app.core.nowplaying import DISCONNECTED, RESUBSCRIBE, NowPlaying
 from app.lyrics.schemas import LyricsResponse
 from app.rooms import lyrics, upstream
+from app.rooms.admission import RoomEnded
 from app.rooms.models import Room
 from app.rooms.schemas import RoomAnchor, RoomLive, RoomPresentation, RoomSearch, RoomSnapshot, RoomTrack
 from app.rooms.store import RoomStore, active, now_ms
@@ -30,7 +33,7 @@ class Guest:
 
 
 class RoomRuntime:
-    def __init__(self, row: Room, store: RoomStore, revision) -> None:
+    def __init__(self, row: Room, store: RoomStore, revision, host_offset_ms: int) -> None:
         self.row = row
         self.store = store
         self._revision = revision
@@ -39,7 +42,7 @@ class RoomRuntime:
         self.snapshot = RoomSnapshot(
             revision=revision(), epoch=row.epoch, mode=row.mode, anchor=None, track=None,
             lyrics_revision=None, viewer_count=0, availability="waiting",
-            alias=row.alias, host_offset_ms=store.offset(row.owner_id, row.host_offset_ms),
+            alias=row.alias, host_offset_ms=host_offset_ms,
         )
         self.release: upstream.Release | None = None
         self.consume: asyncio.Task | None = None
@@ -49,15 +52,21 @@ class RoomRuntime:
         if row.search_anchor:
             self.set_anchor(RoomSearch.model_validate_json(row.search_anchor), None)
 
-    def host_offset(self, base: int, track: RoomTrack | None = None) -> int:
+    async def host_offset(self, track: RoomTrack | None) -> int:
         """What guests add to the anchor: the owner's global timing, plus, for live lyrics,
         their own timing for the track being shown (as on the owner's lyrics screen).
         Search and Listen keep the global only: they show a search result, not a track
         the owner's per-song timing was set for."""
-        track = track or self.snapshot.track
-        if self.row.mode != "live" or track is None:
-            return base
-        return base + self.store.track_offset(self.row.owner_id, track.id)
+        track_id = track.id if track and self.row.mode == "live" else None
+        return await run_in_threadpool(self.store.offset, self.row.owner_id, self.row.host_offset_ms, track_id)
+
+    async def update_host_offset(self) -> None:
+        row, track = self.row, self.snapshot.track
+        offset = await self.host_offset(track)
+        shown = self.snapshot.track
+        # Something else shown by now brought its own offset; an ended room has none.
+        if self.row is row and (shown and shown.id) == (track and track.id) and self.snapshot.availability != "ended":
+            self.change(host_offset_ms=offset)
 
     def change(self, **fields) -> None:
         if all(getattr(self.snapshot, name) == value for name, value in fields.items()):
@@ -89,14 +98,15 @@ class RoomRuntime:
             self.resolve = None
         self._lyrics_key = None
 
-    def apply(self, row: Room, value: RoomPresentation, payload: LyricsResponse | None) -> None:
+    async def apply(self, row: Room, value: RoomPresentation, payload: LyricsResponse | None) -> None:
         switched = row.epoch != self.row.epoch
         self.row = row
         if switched:
             self.detach("switch")
             self.override = None
             self.clear()
-        self.change(mode=row.mode, epoch=row.epoch, host_offset_ms=self.host_offset(row.host_offset_ms))
+        live_track = row.mode == "live" and self.snapshot.track is not None  # its own timing counts, too: below
+        self.change(mode=row.mode, epoch=row.epoch, **({} if live_track else {"host_offset_ms": row.host_offset_ms}))
         if isinstance(value, RoomSearch):
             self.set_anchor(value, payload)
         if isinstance(value, RoomLive):
@@ -106,14 +116,13 @@ class RoomRuntime:
                 self.set_payload(None)
             self.attach()
             self.resolve_live()
+        if live_track:
+            await self.update_host_offset()
 
     def attach(self) -> None:
         if not self.guests or self.row.mode != "live" or self.consume is not None:
             return
-        attachment = upstream.subscribe(self.row.owner_id, self.row.live_source)
-        if attachment:
-            queue, self.release = attachment
-            self.consume = asyncio.create_task(self._consume(queue))
+        self.consume = asyncio.create_task(self._consume(self.row.owner_id, self.row.live_source))
 
     def detach(self, stop: upstream.Stop) -> None:
         if self.release:
@@ -151,7 +160,7 @@ class RoomRuntime:
         self.clear()
         self.change(availability="ended", mode="waiting", alias=None, host_offset_ms=0, viewer_count=0)
 
-    def tick(self) -> None:
+    async def tick(self) -> None:
         now = now_ms()
         for tab, guest in list(self.guests.items()):
             if guest.until_ms <= now:
@@ -160,27 +169,34 @@ class RoomRuntime:
         anchor = self.snapshot.anchor
         if anchor and anchor.valid_until_ms <= now:
             self.clear()
-        self.change(host_offset_ms=self.host_offset(self.store.offset(self.row.owner_id, self.row.host_offset_ms)))
+        await self.update_host_offset()
         self.attach()
         self.resolve_live()
         self.load_search()
 
-    async def _consume(self, queue: asyncio.Queue) -> None:
+    async def _consume(self, owner_id: int, source: str) -> None:
+        """The owner's source → this room, from subscribing to it until it ends."""
         try:
+            attachment = await upstream.subscribe(owner_id, source)
+            if attachment is None:  # not set up (any more); tick() tries again
+                return
+            queue, self.release = attachment
             while True:
                 state = await queue.get()
                 if state in (DISCONNECTED, RESUBSCRIBE):
                     if self.snapshot.anchor:
                         self.change(availability="stale")
                     break
-                self.on_frame(state)
+                await self.on_frame(state)
+        except Exception:
+            log.exception("a room's live source failed")  # tick() attaches again
         finally:
             if self.consume is asyncio.current_task():
                 if self.release:
                     self.release("grace")
                 self.release = self.consume = None
 
-    def on_frame(self, frame: NowPlaying) -> None:
+    async def on_frame(self, frame: NowPlaying) -> None:
         stale = bool(frame.notice or frame.next_fetch_reason == "retry")
         if not frame.track_id or not frame.name or frame.progress_ms is None:
             if stale and self.snapshot.anchor:
@@ -188,6 +204,10 @@ class RoomRuntime:
             else:
                 self.clear()
             return
+        track = RoomTrack(id=frame.track_id, title=frame.name, artist=frame.artist or "", duration_ms=frame.duration_ms)
+        changed = self.snapshot.track is None or self.snapshot.track.id != track.id
+        # A new track brings its own timing with it, not 2 s later on the next tick.
+        timing = {"host_offset_ms": await self.host_offset(track)} if changed else {}
         now = now_ms()
         at = int(frame.fetched_at * 1000)
         duration = frame.duration_ms
@@ -202,16 +222,13 @@ class RoomRuntime:
             validity = min(observed_at + 600_000, until_end) if frame.source == "feed" else min(validity, until_end)
         if validity <= now:
             return
-        track = RoomTrack(id=frame.track_id, title=frame.name, artist=frame.artist or "", duration_ms=duration)
-        if self.snapshot.track is None or self.snapshot.track.id != track.id:
+        if changed:
             self.cancel_resolution()
             self.set_payload(None)
-        changed = self.snapshot.track is None or self.snapshot.track.id != track.id
         self.change(
             track=track, anchor=RoomAnchor(position_ms=position, at_ms=at, playing=frame.is_playing, valid_until_ms=validity),
             availability="stale" if stale else "ready",
-            # A new track brings its own timing with it, not 2 s later on the next tick.
-            **({"host_offset_ms": self.host_offset(self.store.offset(self.row.owner_id, self.row.host_offset_ms), track)} if changed else {}),
+            **timing,
         )
         self.resolve_live()
 
@@ -263,22 +280,37 @@ class RoomRuntimes:
         self.store = store
         self.rooms: dict[str, RoomRuntime] = {}
         self._last_revision = 0
+        self._ended = 0  # how often a room, or all of an owner's, ended
 
     def revision(self) -> int:
         self._last_revision = max(self._last_revision + 1, time.time_ns() // 1000)
         return self._last_revision
 
-    def get(self, row: Room) -> RoomRuntime:
-        if row.id not in self.rooms:
-            self.rooms[row.id] = RoomRuntime(row, self.store, self.revision)
+    async def get(self, row: Room) -> RoomRuntime:
+        """RoomEnded if it ended since `row` was read."""
+        ended = None
+        while row.id not in self.rooms:
+            # Ending commits, then comes here (end): either this reads that the room is over,
+            # or one ended meanwhile and this looks again.
+            if ended == self._ended:
+                self.rooms[row.id] = RoomRuntime(row, self.store, self.revision, offset)
+                break
+            ended = self._ended
+            fresh = await run_in_threadpool(self.store.get, row.id)
+            if not active(fresh, now_ms()):
+                raise RoomEnded
+            row = fresh
+            offset = await run_in_threadpool(self.store.offset, row.owner_id, row.host_offset_ms)
         return self.rooms[row.id]
 
     def end(self, room_id: str) -> None:
+        self._ended += 1
         runtime = self.rooms.pop(room_id, None)
         if runtime:
             runtime.end()
 
     def end_owner(self, owner_id: int) -> None:
+        self._ended += 1
         for room_id, runtime in list(self.rooms.items()):
             if runtime.row.owner_id == owner_id:
                 self.end(room_id)
@@ -286,21 +318,30 @@ class RoomRuntimes:
     async def maintain(self) -> None:
         turns = 0
         while True:
-            if turns % 30 == 0:
-                self.store.sweep()
-            for room_id, runtime in list(self.rooms.items()):
-                if not active(self.store.get(room_id) if runtime.guests else runtime.row, now_ms()):
-                    self.end(room_id)
-                elif runtime.guests:
-                    runtime.tick()
-                elif runtime.row.mode != "listen" or runtime.snapshot.anchor is None or runtime.snapshot.anchor.valid_until_ms <= now_ms():
-                    # Search is durable and idle live state is read from the shared registries.
-                    # Keep an explicitly published live identity until a new host selection.
-                    if runtime.override is None:
-                        runtime.cancel_resolution()
-                        self.rooms.pop(room_id, None)
+            try:
+                if turns % 30 == 0:
+                    await run_in_threadpool(self.store.sweep)
+                for room_id, runtime in list(self.rooms.items()):
+                    await self._maintain_room(room_id, runtime)
+            except Exception:
+                log.exception("room maintenance failed; trying again")
             turns += 1
             await asyncio.sleep(CHECK_SECONDS)
+
+    async def _maintain_room(self, room_id: str, runtime: RoomRuntime) -> None:
+        row = await run_in_threadpool(self.store.get, room_id) if runtime.guests else runtime.row
+        if self.rooms.get(room_id) is not runtime:  # ended meanwhile
+            return
+        if not active(row, now_ms()):
+            self.end(room_id)
+        elif runtime.guests:
+            await runtime.tick()
+        elif runtime.row.mode != "listen" or runtime.snapshot.anchor is None or runtime.snapshot.anchor.valid_until_ms <= now_ms():
+            # Search is durable and idle live state is read from the shared registries.
+            # Keep an explicitly published live identity until a new host selection.
+            if runtime.override is None:
+                runtime.cancel_resolution()
+                self.rooms.pop(room_id, None)
 
     async def stop(self) -> None:
         tasks = [task for runtime in self.rooms.values() for task in (runtime.consume, runtime.resolve) if task]

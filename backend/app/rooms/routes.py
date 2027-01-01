@@ -7,13 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from sqlmodel import Session
 from sse_starlette.sse import EventSourceResponse
 
 from app.auth.deps import client_ip, current_user
 from app.auth.models import User
 from app.auth.service import COOKIE_NAME, resolve_session
-from app.core.db import get_session
+from app.core.db import run_db
 from app.core.config import settings
 from app.feed.deps import bearer_token
 from app.lyrics.schemas import LyricsResponse
@@ -95,12 +94,12 @@ async def create_room(body: RoomStart, owner: Owner = Depends(_owner)):
 
 @router.get("/current", response_model=RoomHostStatus | None)
 async def current_room(tab_id: TabId, owner: Owner = Depends(_owner)):
-    return rooms.current(owner, tab_id)
+    return await rooms.current(owner, tab_id)
 
 
 @router.post("/current/lease", response_model=RoomHostStatus, dependencies=[Depends(_same_origin)])
 async def lease_room(body: RoomLeaseRequest, owner: Owner = Depends(_owner)):
-    return rooms.lease(owner, body)
+    return await rooms.lease(owner, body)
 
 
 @router.patch("/current/presentation", response_model=RoomHostStatus, dependencies=[Depends(_same_origin)])
@@ -110,13 +109,13 @@ async def present_room(body: RoomPresentationUpdate, owner: Owner = Depends(_own
 
 @router.post("/current/rotate", response_model=RoomInvite, dependencies=[Depends(_same_origin)])
 async def rotate_room(body: RoomFence, owner: Owner = Depends(_owner)):
-    return rooms.rotate(owner, body)
+    return await rooms.rotate(owner, body)
 
 
 @router.post("/current/qr", responses={200: {"content": {"image/svg+xml": {}}}}, response_class=Response,
              dependencies=[Depends(_same_origin)])
 async def room_qr(body: RoomCode, owner: Owner = Depends(_owner)):
-    code = rooms.qr_code(owner, body.code)
+    code = await rooms.qr_code(owner, body.code)
     svg = io.BytesIO()
     segno.make_qr(f"{settings.public_base_url.rstrip('/')}/r/{code}").save(svg, kind="svg")
     return Response(svg.getvalue(), media_type="image/svg+xml")
@@ -124,34 +123,35 @@ async def room_qr(body: RoomCode, owner: Owner = Depends(_owner)):
 
 @router.delete("/current", status_code=204, dependencies=[Depends(_same_origin)])
 async def end_room(body: RoomFence, owner: Owner = Depends(_owner)):
-    rooms.end(owner, body)
+    await rooms.end(owner, body)
     return Response(status_code=204)
 
 
 @router.post("/join", response_model=RoomJoin)
 async def join_room(body: RoomJoinRequest, request: Request):
     if body.code is not None:
-        return rooms.admission.join(client_ip(request), body.code)
-    return rooms.admission.refresh(client_ip(request), _token(request))
+        return await rooms.admission.join(client_ip(request), body.code)
+    return await rooms.admission.refresh(client_ip(request), _token(request))
 
 
 @router.get("/time", response_model=RoomTime)
-async def room_time(request: Request, db: Session = Depends(get_session)):
+async def room_time(request: Request):
     # Guests send their grant; the host's tab is signed in (throttled before the lookup).
     if request.headers.get("authorization") is not None:
-        rooms.guest_room(_token(request))
+        await rooms.guest_room(_token(request))
     else:
         rooms.admission.host_time(client_ip(request))
-        if resolve_session(db, request.cookies.get(COOKIE_NAME, "")) is None:
+        token = request.cookies.get(COOKIE_NAME, "")
+        if await run_db(lambda db: resolve_session(db, token)) is None:
             raise HTTPException(401, "not signed in")
     return RoomTime(now_ms=now_ms())
 
 
 @router.get("/lyrics", response_model=LyricsResponse)
 async def room_lyrics(request: Request, revision: int = Query(ge=1)):
-    return rooms.guest_lyrics(_token(request), revision)
+    return await rooms.guest_lyrics(_token(request), revision)
 
 
 @router.get("/stream", response_class=EventSourceResponse, responses=_STREAM)
 async def room_stream(request: Request):
-    return _sse(rooms.guest_stream(client_ip(request), _token(request)))
+    return _sse(await rooms.guest_stream(client_ip(request), _token(request)))

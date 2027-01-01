@@ -3,10 +3,11 @@ import time
 from pathlib import Path
 from collections import Counter
 
-from sqlmodel import Session
+from sqlmodel import Session, delete
 
 from app.core.config import settings
 from app.core.crypto import decrypt, encrypt
+from app.core.db import begin_write, run_db
 from app.lyrics.matching import text_track_id
 from app.recognize.models import RecognizerKey
 from app.recognize.ports import RecognizerPort
@@ -26,6 +27,7 @@ def key_status(db: Session, user_id: int) -> RecognizerKeyStatus:
 
 def save_key(db: Session, user_id: int, token: str) -> RecognizerKeyStatus:
     token = token.strip()
+    begin_write(db)
     row = db.get(RecognizerKey, user_id) or RecognizerKey(user_id=user_id, token_enc="", hint="", created_at=time.time())
     row.token_enc, row.hint = encrypt(token), token[-4:]
     db.add(row)
@@ -34,10 +36,14 @@ def save_key(db: Session, user_id: int, token: str) -> RecognizerKeyStatus:
 
 
 def delete_key(db: Session, user_id: int) -> None:
-    row = db.get(RecognizerKey, user_id)
-    if row is not None:
-        db.delete(row)
-        db.commit()
+    begin_write(db)
+    forget_user(db, user_id)
+    db.commit()
+
+
+def forget_user(db: Session, user_id: int) -> None:
+    """Part of account deletion, which commits."""
+    db.exec(delete(RecognizerKey).where(RecognizerKey.user_id == user_id))
 
 
 DEBUG_CLIPS = Path(settings.database_path).parent / "debug-clips"
@@ -60,12 +66,11 @@ class RecognizeService:
         self._recognizer = recognizer
         self.counters: Counter[str] = Counter()
 
-    async def recognize(self, db: Session, user_id: int, audio: bytes, filename: str, clip_ms: int, keep_failures: bool = False) -> RecognizeResponse:
-        row = db.get(RecognizerKey, user_id)
+    async def recognize(self, user_id: int, audio: bytes, filename: str, clip_ms: int, keep_failures: bool = False) -> RecognizeResponse:
+        row = await run_db(lambda db: db.get(RecognizerKey, user_id))
         if row is None:
             raise NoKey()
         token = decrypt(row.token_enc)
-        db.close()  # don't hold the DB session through two slow network calls
         self.counters["recognize:requests"] += 1
         found = await self._recognizer.recognize(token, audio, filename, clip_ms)
         if found is None:

@@ -98,3 +98,18 @@ def test_a_receiver_can_revoke_its_own_token(app_client):
     assert receiver.delete("/api/feed/v1/me", headers=auth).status_code == 200
     assert receiver.get("/api/feed/v1/me", headers=auth).status_code == 401
     assert user.get("/api/feed/tokens").json()["tokens"] == []
+
+
+def test_a_link_decided_while_its_token_was_being_made_leaves_no_token(app_client, monkeypatch):
+    receiver, user = app_client(), app_client()
+    sign_in(user, "link-decided-twice@example.com")
+    started = _start(receiver)
+    create = feed_routes.store.create_token
+
+    def denied_meanwhile(user_id, name):
+        feed_routes.links.deny(started["code"])
+        return create(user_id, name)
+
+    monkeypatch.setattr(feed_routes.store, "create_token", denied_meanwhile)
+    assert user.post("/api/feed/link/approve", json={"code": started["code"]}).status_code == 404
+    assert user.get("/api/feed/tokens").json()["tokens"] == []

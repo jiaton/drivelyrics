@@ -72,9 +72,6 @@ def set_track_offset(session: Session, user_id: int, track_id: str, offset_ms: i
 
 
 def delete_preferences(session: Session, user_id: int) -> None:
-    """Account deletion: the preferences row and every per-track timing."""
+    """Part of account deletion, which commits: the preferences row and every per-track timing."""
     session.exec(delete(TrackSyncOffset).where(TrackSyncOffset.user_id == user_id))
-    prefs = session.get(UserPreferences, user_id)
-    if prefs is not None:
-        session.delete(prefs)
-    session.commit()
+    session.exec(delete(UserPreferences).where(UserPreferences.user_id == user_id))

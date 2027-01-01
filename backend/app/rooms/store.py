@@ -1,4 +1,5 @@
-"""Durable room selector and controller authority. Each writer runs in one transaction."""
+"""Durable room selector and controller authority. Each writer runs in one transaction.
+All sync: RoomService, RoomRuntimes and RoomAdmission call it in worker threads."""
 
 import time
 from dataclasses import dataclass
@@ -102,15 +103,11 @@ class RoomStore:
         with Session(engine) as db:
             return db.exec(select(Room).where(Room.invite_hash == key)).one_or_none()
 
-    def offset(self, owner_id: int, baseline: int = 0) -> int:
+    def offset(self, owner_id: int, baseline: int = 0, track_id: str | None = None) -> int:
+        """The owner's global timing, plus their own for one track (live lyrics)."""
         with Session(engine) as db:
             prefs = db.get(UserPreferences, owner_id)
-            return prefs.sync_offset_ms if prefs else baseline
-
-    def track_offset(self, owner_id: int, track_id: str) -> int:
-        """The owner's own timing for one track (added to `offset` for live lyrics)."""
-        with Session(engine) as db:
-            return track_offset(db, owner_id, track_id)
+            return (prefs.sync_offset_ms if prefs else baseline) + track_offset(db, owner_id, track_id)
 
     @staticmethod
     def _write() -> Session:

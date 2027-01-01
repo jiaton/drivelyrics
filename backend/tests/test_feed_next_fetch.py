@@ -11,7 +11,7 @@ from app.core.db import engine, init_db
 from app.core.nowplaying import NowPlaying
 from app.feed import schedule
 from app.feed.schemas import DeliveryResult, FeedPush, FeedSettingsUpdate
-from app.feed.service import REFRESH_DEBOUNCE_MS, UserFeed
+from app.feed.service import REFRESH_DEBOUNCE_MS, Stored, UserFeed
 from app.feed.store import FeedStore
 
 _next_user = iter(range(11_000, 12_000))
@@ -54,7 +54,7 @@ class Running:
 
 
 def running_feed(user_id, clock):
-    feed = UserFeed(user_id, FeedStore(), FakeSender(), Counter(), clock)
+    feed = UserFeed(user_id, FeedStore(), FakeSender(), Counter(), Stored.load(FeedStore(), user_id), clock)
     feed.task = Running()  # type: ignore[assignment]
     feed._last_fetch_ms = clock.at - 60_000  # the opening fetch was a minute ago
     return feed
@@ -66,7 +66,7 @@ def latest(feed) -> NowPlaying:
 
 
 def test_before_the_scheduler_starts_a_fetch_is_imminent(user_id):
-    feed = UserFeed(user_id, FeedStore(), FakeSender(), Counter(), Clock())
+    feed = UserFeed(user_id, FeedStore(), FakeSender(), Counter(), Stored.load(FeedStore(), user_id), Clock())
     assert feed.next_fetch(feed._clock()) == (0, "opened")
 
 
@@ -110,11 +110,11 @@ def test_retry_after_an_unanswered_fetch(user_id):
     assert feed.next_fetch(clock.at) == (schedule.FIRST_RETRY_MS - 5_000, "retry")
 
 
-def test_refresh_is_published_at_once(user_id):
+async def test_refresh_is_published_at_once(user_id):
     clock = Clock()
     feed = running_feed(user_id, clock)
     feed.on_push(FeedPush(playing=True, title="t", duration_ms=200_000, position_ms=0))
-    feed.request_refresh(False)
+    await feed.request_refresh(False)
     snap = latest(feed)
     assert (snap.next_fetch_reason, snap.next_fetch_in_ms) == ("refresh", REFRESH_DEBOUNCE_MS)
 

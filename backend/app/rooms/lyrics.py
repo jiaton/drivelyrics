@@ -1,13 +1,10 @@
 """Read lyrics as the authenticated owner. Guests request only an existing revision."""
 
-from sqlmodel import Session
-
-from app.core.db import engine
-from app.lyrics.order import reader_order
+from app.core.db import run_db
+from app.lyrics.order import order_for
 from app.lyrics.routes import _response, service
 from app.lyrics.schemas import LyricsResponse
 from app.lyrics.service import NoLyrics, ProviderUnavailable, TrackInfo, UnknownSource
-from app.preferences.models import UserPreferences
 from app.rooms.schemas import RoomLyricsIdentity, RoomSearch, RoomTrack
 from app.rooms.store import now_ms
 
@@ -20,22 +17,19 @@ async def exact(owner_id: int, track: RoomTrack, identity: RoomLyricsIdentity | 
     if identity is None:
         return None
     try:
-        with Session(engine) as db:
-            return _response(await service.song(
-                db, identity.source, identity.song_id,
-                track_id="" if search else track.id, user_id=None if search else owner_id,
-            ))
+        return _response(await service.song(
+            identity.source, identity.song_id,
+            track_id="" if search else track.id, user_id=None if search else owner_id,
+        ))
     except NoLyrics:
         return None
 
 
 async def automatic(owner_id: int, track: RoomTrack) -> LyricsResponse | None:
-    with Session(engine) as db:
-        prefs = db.get(UserPreferences, owner_id) or UserPreferences(user_id=owner_id)
-        info = TrackInfo(track.id, track.title, track.artist, track.duration_ms)
-        order = reader_order(db, owner_id, info, prefs.lyrics_source, prefs.show_translation)
-        result = await service.get_lyrics(db, info, order, owner_id)
-        return _response(result) if result.lines else None
+    info = TrackInfo(track.id, track.title, track.artist, track.duration_ms)
+    order = await run_db(lambda db: order_for(db, owner_id, info))
+    result = await service.get_lyrics(info, order, owner_id)
+    return _response(result) if result.lines else None
 
 
 async def prepare(owner_id: int, value: RoomSearch) -> tuple[RoomSearch, LyricsResponse | None]:

@@ -37,6 +37,7 @@ def _hash(token: str) -> str:
 def create_session(db: Session, user_id: int, via: str, user_agent: str = "") -> str:
     token = secrets.token_urlsafe(32)
     now = time.time()
+    begin_write(db)  # the user was read just before
     db.add(AuthSession(token_hash=_hash(token), user_id=user_id, created_at=now, last_seen_at=now, via=via, user_agent=user_agent[:200]))
     db.commit()
     return token
@@ -51,6 +52,9 @@ def resolve_session(db: Session, token: str) -> tuple[User, bool] | None:
     user = db.get(User, row.user_id)
     if user is None:
         return None
+    # Detached as loaded: whatever becomes of this session (a rollback in _touch expires
+    # all it holds, and it may be closed before anyone reads the user).
+    db.expunge(user)
     now = time.time()
     refresh = now - row.last_seen_at > COOKIE_REFRESH_AFTER
     if refresh:
@@ -135,6 +139,7 @@ def describe_device(user_agent: str) -> str:
 def prune_dead_sessions(db: Session) -> int:
     """Sessions unused for longer than the cookie lives: no browser can present them
     any more. Keeps the table from only ever growing (one row per sign-in/device)."""
+    begin_write(db)
     dead = db.exec(select(AuthSession).where(AuthSession.last_seen_at < time.time() - COOKIE_MAX_AGE)).all()
     for row in dead:
         db.delete(row)
@@ -144,17 +149,17 @@ def prune_dead_sessions(db: Session) -> int:
 
 def delete_user(db: Session, user_id: int) -> None:
     """The auth side of account deletion: every session, then the user row. Other
-    domains' rows go first (app/account/service.py) — they reference users.id."""
-    for row in db.exec(select(AuthSession).where(AuthSession.user_id == user_id)):
-        db.delete(row)
-    user = db.get(User, user_id)
-    if user is not None:
-        db.delete(user)
-    db.commit()
+    domains' rows go first (app/account/service.py, which commits) — they reference users.id."""
+    db.exec(delete(AuthSession).where(AuthSession.user_id == user_id))
+    db.exec(delete(User).where(User.id == user_id))
 
 
 def _role_for(email: str) -> str:
     return "admin" if settings.owner_email and email == settings.owner_email.strip().lower() else "user"
+
+
+# The user_for_* functions look the account up and create or link it under the write lock:
+# of two first sign-ins with one email at once, the second finds the first one's account.
 
 
 def user_for_google(db: Session, identity: GoogleIdentity) -> User:
@@ -163,6 +168,7 @@ def user_for_google(db: Session, identity: GoogleIdentity) -> User:
     if not identity.email or not identity.email_verified:
         raise SessionError("Google account has no verified email")
     email = identity.email.strip().lower()
+    begin_write(db)
     user = db.exec(select(User).where(User.google_sub == identity.sub)).first()
     if user is None:
         user = db.exec(select(User).where(User.email == email)).first()
@@ -187,6 +193,7 @@ def user_for_github(db: Session, identity: GitHubIdentity) -> User:
     if not identity.email:
         raise SessionError("GitHub account has no verified primary email")
     email = identity.email.strip().lower()
+    begin_write(db)
     user = db.exec(select(User).where(User.github_id == identity.id)).first()
     if user is None:
         user = db.exec(select(User).where(User.email == email)).first()
@@ -206,21 +213,15 @@ def user_for_github(db: Session, identity: GitHubIdentity) -> User:
 def user_for_email(db: Session, email: str) -> User:
     """Signed in by a code sent to the email: the account with that email, or a new one."""
     email = email.strip().lower()
+    begin_write(db)
     user = db.exec(select(User).where(User.email == email)).first()
     if user is None:
         user = User(email=email, name=email.split("@")[0], role=_role_for(email), created_at=time.time())
         db.add(user)
-        db.commit()
-        db.refresh(user)
+    db.commit()
+    db.refresh(user)
     return user
 
 
 def user_for_dev_login(db: Session, email: str) -> User:
-    email = email.strip().lower()
-    user = db.exec(select(User).where(User.email == email)).first()
-    if user is None:
-        user = User(email=email, name=email.split("@")[0], role=_role_for(email), created_at=time.time())
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-    return user
+    return user_for_email(db, email)

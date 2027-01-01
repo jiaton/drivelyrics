@@ -1,13 +1,15 @@
 """Two groups: the public contract (/api/feed/v1/*, authenticated by a feed token —
 see docs/feed.md) and the signed-in user's management of their feed (session cookie).
-Async throughout: the handlers touch the per-user runtime's asyncio objects, which must
-stay on the event loop's thread."""
+Handlers that touch the per-user runtime are async, because its asyncio objects must stay
+on the event loop's thread; their DB work goes through run_in_threadpool. Those that only
+read or write the database are plain `def`."""
 
 import secrets
 import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sse_starlette.sse import EventSourceResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import client_ip, current_user
 from app.auth.models import User
@@ -64,21 +66,31 @@ KEEPALIVE_SECONDS = 15
 async def push(body: FeedPush, user_id: int = Depends(feed_user)):
     if not _push_limit.allow(user_id):
         raise HTTPException(status_code=429, detail="at most two pushes a second")
-    return feeds.feed(user_id).on_push(body)
+    return (await feeds.feed(user_id)).on_push(body)
 
 
 @router.get("/v1/events")
 async def events(user_id: int = Depends(feed_user), authorization: str | None = Header(default=None)):
-    # Again: feed_user ran in a worker thread, and the token may have been revoked since.
-    # Nothing is awaited from here to attach_receiver, so revoking can't slip in between.
-    token_id = store.token_id(bearer_token(authorization))
+    token = bearer_token(authorization)
+    token_id = await run_in_threadpool(store.token_id, token)
     if token_id is None:
         raise unknown_token()
-    feed = feeds.feed(user_id)
+    feed = await feeds.feed(user_id)
     try:
         queue = feed.attach_receiver(token_id)
     except TooManyReceivers:
         raise HTTPException(status_code=429, detail="too many open event streams for this account")
+    # Revoking deletes the token, then closes the streams attached with it. So look again
+    # now that this one is attached: either the token is gone, or revoking it will find it.
+    try:
+        revoked = await run_in_threadpool(store.token_id, token) is None
+    except BaseException:
+        feed.detach_receiver(queue)
+        raise
+    if revoked:
+        feed.detach_receiver(queue)
+        raise unknown_token()
+    feed.receiver_ready()
 
     async def stream():
         try:
@@ -138,16 +150,16 @@ def _settings(user_id: int) -> FeedSettingsResponse:
 
 @router.get("/status", response_model=FeedStatusResponse)
 async def status(user: User = Depends(current_user)):
-    return feed_status(feeds.feed(user.id), store)
+    return await feed_status(await feeds.feed(user.id), store)
 
 
 @router.get("/tokens", response_model=FeedTokenList)
-async def list_tokens(user: User = Depends(current_user)):
+def list_tokens(user: User = Depends(current_user)):
     return FeedTokenList(tokens=[_token_info(t) for t in store.tokens(user.id)])
 
 
 @router.post("/tokens", response_model=FeedTokenCreated)
-async def create_token(body: FeedTokenCreate, user: User = Depends(current_user)):
+def create_token(body: FeedTokenCreate, user: User = Depends(current_user)):
     try:
         token, row = store.create_token(user.id, body.name)
     except TooManyTokens:
@@ -157,21 +169,21 @@ async def create_token(body: FeedTokenCreate, user: User = Depends(current_user)
 
 @router.delete("/tokens/{token_id}", response_model=OkResponse)
 async def revoke_token(token_id: int, user: User = Depends(current_user)):
-    if not feeds.revoke_token(user.id, token_id):
+    if not await feeds.revoke_token(user.id, token_id):
         raise HTTPException(status_code=404, detail="no such token")
     return OkResponse(ok=True)
 
 
 @router.get("/settings", response_model=FeedSettingsResponse)
-async def get_settings(user: User = Depends(current_user)):
+def get_settings(user: User = Depends(current_user)):
     return _settings(user.id)
 
 
 @router.put("/settings", response_model=FeedSettingsResponse)
 async def put_settings(body: FeedSettingsUpdate, user: User = Depends(current_user)):
-    store.update_settings(user.id, body)
-    feeds.feed(user.id).settings_changed()
-    return _settings(user.id)
+    await run_in_threadpool(store.update_settings, user.id, body)
+    (await feeds.reload(user.id)).settings_changed()
+    return await run_in_threadpool(_settings, user.id)
 
 
 @router.put("/webhook", response_model=WebhookSaved)
@@ -179,27 +191,30 @@ async def put_webhook(body: WebhookUpdate, user: User = Depends(current_user)):
     problem = await sender.check(body.url)
     if problem:
         raise HTTPException(status_code=422, detail=problem)
-    secret = store.set_webhook(user.id, body.url)
-    feeds.feed(user.id).settings_changed()
+    secret = await run_in_threadpool(store.set_webhook, user.id, body.url)
+    (await feeds.reload(user.id)).settings_changed()
     return WebhookSaved(url=body.url.strip(), secret=secret)
 
 
 @router.delete("/webhook", response_model=OkResponse)
 async def delete_webhook(user: User = Depends(current_user)):
-    store.clear_webhook(user.id)
+    await run_in_threadpool(store.clear_webhook, user.id)
+    await feeds.reload(user.id)
     return OkResponse(ok=True)
 
 
 @router.post("/webhook/secret", response_model=WebhookSecret)
 async def rotate_secret(user: User = Depends(current_user)):
-    if store.webhook(user.id) is None:
+    if await run_in_threadpool(store.webhook, user.id) is None:
         raise HTTPException(status_code=409, detail="no webhook")
-    return WebhookSecret(secret=store.rotate_webhook_secret(user.id))
+    secret = await run_in_threadpool(store.rotate_webhook_secret, user.id)
+    await feeds.reload(user.id)
+    return WebhookSecret(secret=secret)
 
 
 @router.post("/webhook/test", response_model=DeliveryResult)
 async def test_webhook(user: User = Depends(current_user)):
-    webhook = store.webhook(user.id)
+    webhook = await run_in_threadpool(store.webhook, user.id)
     if webhook is None:
         raise HTTPException(status_code=409, detail="no webhook")
     if not _test_limit.allow(user.id):
@@ -211,7 +226,7 @@ async def test_webhook(user: User = Depends(current_user)):
 @router.post("/refresh", response_model=OkResponse)
 async def refresh(body: RefreshRequest, user: User = Depends(current_user)):
     try:
-        feeds.feed(user.id).request_refresh(body.confirm_over_budget)
+        await (await feeds.feed(user.id)).request_refresh(body.confirm_over_budget)
     except RefreshRefused as refused:
         raise HTTPException(status_code=409 if refused.reason == "monthly" else 429, detail=refused.reason)
     return OkResponse(ok=True)
@@ -231,10 +246,12 @@ async def link_approve(body: LinkDecision, user: User = Depends(current_user)):
     if link is None:
         raise HTTPException(status_code=404, detail="code not found or expired")
     try:
-        token, row = store.create_token(user.id, link.client_name)
+        token, row = await run_in_threadpool(store.create_token, user.id, link.client_name)
     except TooManyTokens:
         raise HTTPException(status_code=409, detail="at most 10 tokens; revoke one first")
-    links.approve(body.code, token)
+    if not links.approve(body.code, token):  # decided or expired while the token was made
+        await feeds.revoke_token(user.id, row.id)
+        raise HTTPException(status_code=404, detail="code not found or expired")
     return _token_info(row)
 
 

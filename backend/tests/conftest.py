@@ -2,9 +2,12 @@
 Environment variables win over backend/.env, which in a dev checkout is a symlink to
 the production values — tests must never touch those."""
 
+import asyncio
 import atexit
+import inspect
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -31,6 +34,46 @@ os.environ.update(
         "SPOTIFY_CLIENT_SECRET": "legacy-client-secret",
     }
 )
+
+
+_APP = str(Path(__file__).parents[1] / "app") + os.sep
+
+
+def _app_code_on_the_event_loop() -> str | None:
+    """The app's coroutine (or event-loop callback) this is running in, if any. A test that
+    calls sync code itself, on its own loop, is not what this looks for."""
+    if asyncio._get_running_loop() is None:
+        return None
+    innermost_app = None
+    frame = sys._getframe(1)
+    while frame is not None:
+        name = frame.f_code.co_filename
+        if name.startswith(_APP):
+            innermost_app = innermost_app or f"{name.removeprefix(_APP)}:{frame.f_lineno} {frame.f_code.co_name}"
+        if frame.f_code.co_flags & (inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR):
+            return innermost_app if name.startswith(_APP) else None
+        frame = frame.f_back
+    return innermost_app
+
+
+@pytest.fixture(autouse=True)
+def no_database_on_the_event_loop():
+    """Fails a test in which the app took a database connection on the event loop: waiting
+    for one there stops everything, whoever holds them included (the stall of 2026-12-31:
+    21 signed-in requests at once). Use core/db.run_db or run_in_threadpool."""
+    from sqlalchemy import event
+    from sqlalchemy.pool import Pool
+
+    found = set()
+
+    def checkout(*_):
+        if where := _app_code_on_the_event_loop():
+            found.add(where)
+
+    event.listen(Pool, "checkout", checkout)
+    yield
+    event.remove(Pool, "checkout", checkout)
+    assert not found, f"database used on the event loop: {sorted(found)}"
 
 
 @pytest.fixture

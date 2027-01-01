@@ -14,15 +14,20 @@ import secrets
 import time
 from collections import Counter
 from enum import Enum
+from dataclasses import dataclass
 from typing import Literal
+
+from sqlalchemy.exc import OperationalError
+from starlette.concurrency import run_in_threadpool
 
 from app.core.nowplaying import RESUBSCRIBE, Broadcaster, NowPlaying
 from app.feed import dispatch, schedule
 from app.feed.limits import burst_for
+from app.feed.models import FeedSettings
 from app.feed.ports import WebhookSenderPort
 from app.feed.schedule import FIRST_RETRY_MS, RESPONSE_TIMEOUT_MS, Plan, Track, plan_next
 from app.feed.schemas import EventLog, FeedPush, FeedPushAck, FeedStatusResponse, FetchEvent, FetchReason, PingEvent, PushLog, StopEvent
-from app.feed.store import FeedStore, month_of
+from app.feed.store import FeedStore, Webhook, month_of, webhook_of
 from app.lyrics.matching import text_track_id as track_key
 
 log = logging.getLogger(__name__)
@@ -58,6 +63,10 @@ class RefreshRefused(Exception):
         self.reason = reason
 
 
+class AccountGone(Exception):
+    """The account was deleted while a request of its was under way."""
+
+
 class TooManyReceivers(Exception):
     pass
 
@@ -66,21 +75,54 @@ def _now_ms() -> float:
     return time.time() * 1000
 
 
+@dataclass
+class Stored:
+    """What a UserFeed starts from, read in a worker thread before it is made."""
+
+    settings: FeedSettings
+    last_attempt_ms: float
+
+    @classmethod
+    def load(cls, store: FeedStore, user_id: int) -> "Stored":
+        return cls(store.settings(user_id), dispatch.last_attempt(user_id))
+
+
+async def _to_the_end(func, *args, **kwargs):
+    """`func` in a worker thread. If this task is cancelled meanwhile, the thread still
+    runs to its end and only then is the cancellation raised, so what follows can undo it."""
+    running = asyncio.ensure_future(run_in_threadpool(func, *args, **kwargs))
+    try:
+        return await asyncio.shield(running)
+    except asyncio.CancelledError:
+        await asyncio.wait([running])
+        if not running.cancelled() and running.exception() is not None:
+            log.warning("%s failed while its caller was cancelled: %r", func.__name__, running.exception())
+        raise
+
+
 class UserFeed:
-    def __init__(self, user_id: int, store: FeedStore, sender: WebhookSenderPort, counters: Counter[str], clock=_now_ms) -> None:
+    """Lives on the event loop; its DB reads and writes go through worker threads. The
+    user's settings are kept in memory (FeedRegistry.reload after every change), because
+    the plan — computed for every snapshot and turn of the scheduler — needs them."""
+
+    def __init__(
+        self, user_id: int, store: FeedStore, sender: WebhookSenderPort, counters: Counter[str], stored: Stored, clock=_now_ms
+    ) -> None:
         self.user_id = user_id
         self.screens = Broadcaster()
         self.stop_when_unwatched = False
         self.receivers: dict[asyncio.Queue, int] = {}  # event streams, and the token each came with
         self.track: Track | None = None
         self.task: asyncio.Task | None = None
+        self.settings = stored.settings
+        self.settings_lock = asyncio.Lock()  # one reload at a time, so the last one read is the newest
         self._store = store
         self._sender = sender
         self._counters = counters
         self._clock = clock
         self._wake = asyncio.Event()
         self._cancel_reason = StopReason.SHUTDOWN
-        self._last_fetch_ms = dispatch.last_attempt(user_id)
+        self._last_fetch_ms = stored.last_attempt_ms
         self._awaiting: tuple[str, float] | None = None  # (fetch id, sent at) until answered
         self._missed = 0  # unanswered fetches in a row: retry pacing and the status page
         # Started for a room's guests without a fetch: plan no retries until something
@@ -178,9 +220,12 @@ class UserFeed:
             raise TooManyReceivers()
         queue: asyncio.Queue = asyncio.Queue(maxsize=RECEIVER_QUEUE)
         self.receivers[queue] = token_id
-        if self.watching:  # a receiver (re)connected while someone watches: catch up
-            self._fetch_soon("opened", REFRESH_DEBOUNCE_MS)
         return queue
+
+    def receiver_ready(self) -> None:
+        """A receiver (re)connected, its token checked: catch up if someone watches."""
+        if self.watching:
+            self._fetch_soon("opened", REFRESH_DEBOUNCE_MS)
 
     def detach_receiver(self, queue: asyncio.Queue) -> None:
         self.receivers.pop(queue, None)
@@ -194,13 +239,13 @@ class UserFeed:
                 queue.get_nowait()
             queue.put_nowait(None)
 
-    def request_refresh(self, confirm_over_budget: bool) -> None:
+    async def request_refresh(self, confirm_over_budget: bool) -> None:
         now = self._clock()
         if now - self._last_refresh_request_ms < REFRESH_MIN_INTERVAL_MS and self._soon is None:
             raise RefreshRefused("too_soon")
-        if self.hour_left() < 1:
+        if await self.hour_left() < 1:
             raise RefreshRefused("hourly")
-        if not confirm_over_budget and self._over_budget(now):
+        if not confirm_over_budget and await self._over_budget(now):
             raise RefreshRefused("monthly")
         self._last_refresh_request_ms = now
         if confirm_over_budget and self.blocked == "monthly":
@@ -310,7 +355,7 @@ class UserFeed:
     def _plan(self, now: float) -> Plan | None:
         if self._blocked_until > now:
             return Plan(self._blocked_until, "retry")
-        settings = self._store.settings(self.user_id)
+        settings = self.settings
         missed = 0 if self._quiet else self._missed
         planned = plan_next(now, self.track, self._last_fetch_ms, missed, settings.skip_check_s, settings.paused_check_s)
         if self._soon is not None and (planned is None or self._soon.at_ms <= planned.at_ms):
@@ -327,14 +372,22 @@ class UserFeed:
         while self._hour and now - self._hour[0] >= 3_600_000:
             self._hour.popleft()
 
-    def _over_budget(self, now: float) -> bool:
-        return self._store.fetches(self.user_id, month_of(now / 1000)) >= self._store.settings(self.user_id).monthly_budget
+    async def _over_budget(self, now: float) -> bool:
+        spent = await run_in_threadpool(self._store.fetches, self.user_id, month_of(now / 1000))
+        return spent >= self.settings.monthly_budget
 
     async def _fetch(self, reason: FetchReason, over_budget: bool) -> None:
         now = self._clock()
         event = FetchEvent(id=secrets.token_urlsafe(8), reason=reason, at=int(now))
         month = month_of(now / 1000)
-        blocked = dispatch.reserve(self.user_id, now, month, event.id, over_budget)
+        try:
+            blocked = await _to_the_end(dispatch.reserve, self.user_id, now, month, event.id, over_budget)
+        except asyncio.CancelledError:  # stopped before anything went out
+            await _to_the_end(dispatch.settle, self.user_id, month, event.id, refund=True)
+            raise
+        except OperationalError:  # the database stayed locked: nothing was sent or charged
+            log.exception("could not reserve a fetch for user %s", self.user_id)
+            blocked = dispatch.Block("retry", now + schedule.MIN_GAP_MS)
         if blocked:
             self._blocked_until = blocked.until_ms
             self.blocked = blocked.reason if blocked.reason != "retry" else ""
@@ -348,7 +401,10 @@ class UserFeed:
         self._awaiting = (event.id, now)
         delivered, uncertain = await self._deliver(event)
         charged = delivered or uncertain
-        dispatch.settle(self.user_id, month, event.id, refund=not charged)
+        try:
+            await run_in_threadpool(dispatch.settle, self.user_id, month, event.id, refund=not charged)
+        except OperationalError:  # as if interrupted: the charge stays
+            log.exception("could not settle a fetch of user %s", self.user_id)
         self.last_event = EventLog(at=now / 1000, reason=reason, delivered=delivered)
         if charged:
             self._counters["feed:fetches"] += 1
@@ -368,7 +424,8 @@ class UserFeed:
         body = event.model_dump_json()
         delivered = self._emit_to_receivers(event.type, body) > 0
         uncertain = False
-        webhook = self._store.webhook(self.user_id)
+        settings = self.settings
+        webhook = webhook_of(settings)
         if webhook is not None and not webhook.paused:
             result = await self._sender.deliver(webhook.url, webhook.secret, body.encode(), event.type)
             uncertain = result.uncertain
@@ -380,12 +437,24 @@ class UserFeed:
                 self._webhook_failures += 1
                 self._counters["feed:webhook_failures"] += 1
                 if self._webhook_failures >= WEBHOOK_PAUSE_AFTER:
-                    self._store.pause_webhook(self.user_id)
-                    self.webhook_detail = f"paused after {WEBHOOK_PAUSE_AFTER} failures: {result.detail}"
+                    await self._pause_webhook(settings, result.detail)
         return delivered, uncertain
 
+    async def _pause_webhook(self, failing: FeedSettings, detail: str) -> None:
+        try:
+            await run_in_threadpool(self._store.pause_webhook, failing)
+            await self.reload_settings()
+        except OperationalError:  # must not stop the scheduler; the next failure tries again
+            log.exception("could not pause the webhook of user %s", self.user_id)
+            return
+        self.webhook_detail = f"paused after {WEBHOOK_PAUSE_AFTER} failures: {detail}"
+
+    async def reload_settings(self) -> None:
+        async with self.settings_lock:
+            self.settings = await run_in_threadpool(self._store.settings, self.user_id)
+
     def webhook_state(self) -> tuple[str, str]:
-        webhook = self._store.webhook(self.user_id)
+        webhook: Webhook | None = webhook_of(self.settings)
         if webhook is None:
             return "off", ""
         if webhook.paused:
@@ -398,21 +467,23 @@ class UserFeed:
         self._prune_hour(self._clock())
         return len(self._hour)
 
-    def hour_left(self) -> int:
-        now = self._clock()
-        return dispatch.available(self.user_id, now, self._store.settings(self.user_id).hourly_cap)
+    async def hour_left(self) -> int:
+        return await run_in_threadpool(dispatch.available, self.user_id, self._clock(), self.settings.hourly_cap)
 
     @property
     def not_responding(self) -> bool:
         return self._missed > 0
 
 
-def feed_status(feed: UserFeed, store: FeedStore) -> FeedStatusResponse:
+async def feed_status(feed: UserFeed, store: FeedStore) -> FeedStatusResponse:
     now = time.time()
-    settings = store.settings(feed.user_id)
+    enabled = await run_in_threadpool(store.has_tokens, feed.user_id)
+    month_fetches = await run_in_threadpool(store.fetches, feed.user_id, month_of(now))
+    hour_left = await feed.hour_left()
+    settings = feed.settings
     webhook, webhook_detail = feed.webhook_state()
     return FeedStatusResponse(
-        enabled=store.has_tokens(feed.user_id),
+        enabled=enabled,
         watching=feed.watching,
         receivers=len(feed.receivers),
         webhook=webhook,
@@ -422,12 +493,12 @@ def feed_status(feed: UserFeed, store: FeedStore) -> FeedStatusResponse:
         not_responding=feed.not_responding,
         blocked=feed.blocked,
         month=month_of(now),
-        month_fetches=store.fetches(feed.user_id, month_of(now)),
+        month_fetches=month_fetches,
         monthly_budget=settings.monthly_budget,
         hour_fetches=feed.hour_fetches(),
         hourly_cap=settings.hourly_cap,
         hour_burst=burst_for(settings.hourly_cap),
-        hour_left=feed.hour_left(),
+        hour_left=hour_left,
         receiver_limited=feed.receiver_limited,
         stopped=feed.stopped,
     )
@@ -441,18 +512,35 @@ class FeedRegistry:
         self.store = store
         self._sender = sender
         self._feeds: dict[int, UserFeed] = {}
+        self._forgotten = 0  # how often forget() ran
         self.counters: Counter[str] = Counter()
 
-    def feed(self, user_id: int) -> UserFeed:
+    async def feed(self, user_id: int) -> UserFeed:
         feed = self._feeds.get(user_id)
         if feed is None:
-            feed = self._feeds[user_id] = UserFeed(user_id, self.store, self._sender, self.counters)
+            # An account deletion commits, then forgets: either this reads that the user is
+            # gone, or it was forgotten meanwhile and this looks again.
+            forgotten = None
+            while forgotten != self._forgotten:
+                forgotten = self._forgotten
+                stored = await run_in_threadpool(Stored.load, self.store, user_id)
+                if not await run_in_threadpool(self.store.user_exists, user_id):
+                    raise AccountGone()
+            feed = self._feeds.get(user_id)  # made by another request meanwhile?
+            if feed is None:
+                feed = self._feeds[user_id] = UserFeed(user_id, self.store, self._sender, self.counters, stored)
         return feed
 
-    def subscribe_screen(self, user_id: int, *, room: bool = False) -> tuple[UserFeed, asyncio.Queue]:
+    async def reload(self, user_id: int) -> UserFeed:
+        """After the user's stored settings changed."""
+        feed = await self.feed(user_id)
+        await feed.reload_settings()
+        return feed
+
+    async def subscribe_screen(self, user_id: int, *, room: bool = False) -> tuple[UserFeed, asyncio.Queue]:
         """`room`: a room's guests are watching, not the user. A scheduler they start
         must not cost the user a fetch just for opening (guests come and go)."""
-        feed = self.feed(user_id)
+        feed = await self.feed(user_id)
         queue = feed.subscribe_screen()
         if not feed.running:
             feed.start(quiet_open=room)
@@ -476,14 +564,15 @@ class FeedRegistry:
         if feed is not None:
             feed.screens.publish(RESUBSCRIBE)
 
-    def revoke_token(self, user_id: int, token_id: int) -> bool:
-        """On the event loop, without awaiting: see the /v1/events route."""
-        if not self.store.revoke_token(user_id, token_id):
+    async def revoke_token(self, user_id: int, token_id: int) -> bool:
+        """Deletes it first, then closes its streams: see the /v1/events route."""
+        left = await run_in_threadpool(self.store.revoke_token, user_id, token_id)
+        if left is None:
             return False
         feed = self._feeds.get(user_id)
         if feed is not None:
             feed.close_receivers(token_id)
-        if not self.store.has_tokens(user_id):
+        if not left:
             self.disable(user_id)  # nothing can push any more: screens fall back to Spotify
         return True
 
@@ -496,6 +585,7 @@ class FeedRegistry:
             feed.screens.publish(RESUBSCRIBE)
 
     def forget(self, user_id: int) -> None:
+        self._forgotten += 1
         self.disable(user_id)
         self._feeds.pop(user_id, None)
 

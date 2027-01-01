@@ -3,8 +3,9 @@ import contextlib
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-from sqlmodel import Session
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.account.routes import router as account_router
 from app.admin.routes import router as admin_router
@@ -12,11 +13,12 @@ from app.auth.deps import SessionCookieMiddleware
 from app.auth.device_routes import router as device_router
 from app.auth.routes import router as auth_router
 from app.auth.service import prune_dead_sessions
-from app.core.db import engine, init_db
+from app.core.db import init_db, run_db
 from app.core.openapi import with_stream_schemas
 from app.feed.routes import feeds
 from app.feed.routes import router as feed_router
 from app.feed.schemas import FeedEvent, FetchEvent, PingEvent, StopEvent
+from app.feed.service import AccountGone
 from app.lyrics.routes import router as lyrics_router
 from app.nowplaying.routes import router as nowplaying_router
 from app.rooms.routes import rooms, router as rooms_router
@@ -32,9 +34,8 @@ logging.basicConfig(level=logging.INFO)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    with Session(engine) as db:
-        prune_dead_sessions(db)
+    await run_in_threadpool(init_db)
+    await run_db(prune_dead_sessions)
     maintenance = asyncio.create_task(rooms.runtime.maintain())
     try:
         yield
@@ -63,6 +64,11 @@ app.include_router(nowplaying_router)
 app.include_router(recognize_router)
 app.include_router(rooms_router)
 app.openapi = with_stream_schemas(app, [NowPlayingResponse, FeedEvent, FetchEvent, StopEvent, PingEvent, RoomSnapshot])  # type: ignore[method-assign]
+
+
+@app.exception_handler(AccountGone)
+async def account_gone(request: Request, exc: AccountGone):
+    return JSONResponse({"detail": "not signed in"}, status_code=401)
 
 
 @app.get("/health")

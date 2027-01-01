@@ -9,7 +9,7 @@ from app.core.db import engine, init_db
 from app.feed import schedule
 from app.feed import service as feed_service
 from app.feed.schemas import DeliveryResult, FeedPush, FeedSettingsUpdate
-from app.feed.service import RefreshRefused, UserFeed, track_key
+from app.feed.service import RefreshRefused, Stored, UserFeed, track_key
 from app.feed.store import FeedStore, month_of
 
 _next_user = iter(range(9000, 10000))
@@ -47,7 +47,8 @@ class FakeSender:
 
 
 def make_feed(user_id, clock=None, sender=None):
-    return UserFeed(user_id, FeedStore(), sender or FakeSender(), Counter(), clock or Clock())
+    store = FeedStore()
+    return UserFeed(user_id, store, sender or FakeSender(), Counter(), Stored.load(store, user_id), clock or Clock())
 
 
 def test_track_key_ignores_script_case_and_artist_order():
@@ -114,7 +115,7 @@ async def test_monthly_budget_blocks_unless_confirmed(user_id):
     await feed._fetch("track_ending", over_budget=False)
     assert queue.empty() and feed.blocked == "monthly"
     with pytest.raises(RefreshRefused) as refused:
-        feed.request_refresh(confirm_over_budget=False)
+        await feed.request_refresh(confirm_over_budget=False)
     assert refused.value.reason == "monthly"
     await feed._fetch("refresh", over_budget=True)
     assert queue.qsize() == 1
@@ -139,17 +140,17 @@ async def test_webhook_pauses_after_repeated_failures(user_id):
     assert feed.webhook_state()[0] == "paused"
 
 
-def test_refresh_is_debounced_and_rate_limited(user_id):
+async def test_refresh_is_debounced_and_rate_limited(user_id):
     clock = Clock()
     feed = make_feed(user_id, clock)
-    feed.request_refresh(False)
+    await feed.request_refresh(False)
     first = feed._soon.at_ms
     clock.at += 500
-    feed.request_refresh(False)  # absorbed by the pending one
+    await feed.request_refresh(False)  # absorbed by the pending one
     assert feed._soon.at_ms == first
     feed._soon = None
     with pytest.raises(RefreshRefused) as refused:
-        feed.request_refresh(False)
+        await feed.request_refresh(False)
     assert refused.value.reason == "too_soon"
 
 
@@ -160,7 +161,7 @@ async def test_scheduler_end_to_end(user_id, monkeypatch):
     monkeypatch.setattr(schedule, "TRACK_END_SLACK_MS", 50)
     monkeypatch.setattr(feed_service, "GRACE_MS", 300)
     monkeypatch.setattr(feed_service, "TICK_MS", 50)
-    feed = UserFeed(user_id, FeedStore(), FakeSender(), Counter())
+    feed = UserFeed(user_id, FeedStore(), FakeSender(), Counter(), Stored.load(FeedStore(), user_id))
     receiver = feed.attach_receiver(1)
     screen = feed.subscribe_screen()
     feed.start()
@@ -191,7 +192,7 @@ async def test_dispatch_budget_and_retry_pacing_survive_restart(user_id):
 
     restarted = make_feed(user_id, clock)
     queue = restarted.attach_receiver(1)
-    assert restarted.hour_left() == 0 and store.fetches(user_id, month) == 1
+    assert await restarted.hour_left() == 0 and store.fetches(user_id, month) == 1
     assert restarted._last_fetch_ms == clock.at
     restarted.subscribe_screen()
     restarted.start()
@@ -242,14 +243,14 @@ async def test_room_and_account_subscriptions_share_feed_budget(user_id):
     store = FeedStore()
     store.update_settings(user_id, FeedSettingsUpdate(hourly_cap=1))
     registry = FeedRegistry(store, FakeSender())
-    feed = registry.feed(user_id)
+    feed = await registry.feed(user_id)
     receiver = feed.attach_receiver(1)
-    account_feed, screen = registry.subscribe_screen(user_id)
-    room_feed, room = registry.subscribe_screen(user_id)
+    account_feed, screen = await registry.subscribe_screen(user_id)
+    room_feed, room = await registry.subscribe_screen(user_id)
     assert account_feed is room_feed is feed
     event, _ = await asyncio.wait_for(receiver.get(), 2)
     assert event == "fetch" and receiver.empty()
-    assert feed.hour_left() == 0
+    assert await feed.hour_left() == 0
     registry.unsubscribe_screen(feed, room, stop="switch")
     assert feed.running and feed.screens.subscriber_count == 1
     registry.unsubscribe_screen(feed, screen)
@@ -267,12 +268,12 @@ async def test_room_guests_coming_and_going_cost_few_fetches(user_id):
     store = FeedStore()
     clock = Clock()
     registry = FeedRegistry(store, FakeSender())
-    feed = registry.feed(user_id)
+    feed = await registry.feed(user_id)
     feed._clock = clock
     receiver = feed.attach_receiver(1)
 
     async def cycle():
-        _, queue = registry.subscribe_screen(user_id, room=True)
+        _, queue = await registry.subscribe_screen(user_id, room=True)
         await asyncio.sleep(0.01)
         registry.unsubscribe_screen(feed, queue, stop="now")
         assert not feed.running
@@ -294,13 +295,13 @@ async def test_room_guests_fetch_nothing_right_after_a_fetch(user_id):
 
     clock = Clock()
     registry = FeedRegistry(FeedStore(), FakeSender())
-    feed = registry.feed(user_id)
+    feed = await registry.feed(user_id)
     feed._clock = clock
     receiver = feed.attach_receiver(1)
     await feed._fetch("refresh", over_budget=False)
     receiver.get_nowait()
     clock.at += 9 * 60_000
-    _, queue = registry.subscribe_screen(user_id, room=True)
+    _, queue = await registry.subscribe_screen(user_id, room=True)
     await asyncio.sleep(0.01)
     assert receiver.empty() and feed.running
     registry.unsubscribe_screen(feed, queue, stop="now")
@@ -309,7 +310,7 @@ async def test_room_guests_fetch_nothing_right_after_a_fetch(user_id):
     assert receiver.get_nowait()[0] == "stop" and receiver.empty()
     # The user's own screen still fetches on open, as before.
     clock.at += schedule.FIRST_RETRY_MS
-    _, own = registry.subscribe_screen(user_id)
+    _, own = await registry.subscribe_screen(user_id)
     event, _ = await asyncio.wait_for(receiver.get(), 2)
     assert event == "fetch"
     registry.unsubscribe_screen(feed, own, stop="now")
@@ -323,20 +324,20 @@ async def test_a_quiet_room_start_keeps_not_responding_on_the_status_page(user_i
 
     clock = Clock()
     registry = FeedRegistry(FeedStore(), FakeSender())
-    feed = registry.feed(user_id)
+    feed = await registry.feed(user_id)
     feed._clock = clock
     receiver = feed.attach_receiver(1)
     await feed._fetch("refresh", over_budget=False)  # nobody answers it
     receiver.get_nowait()
     clock.at += 60_000
-    _, room = registry.subscribe_screen(user_id, room=True)
+    _, room = await registry.subscribe_screen(user_id, room=True)
     await asyncio.sleep(0.01)
     assert receiver.empty()  # no fetch for opening, no retry
-    assert feed.not_responding and feed_status(feed, registry.store).not_responding
+    assert feed.not_responding and (await feed_status(feed, registry.store)).not_responding
     assert feed.next_fetch(clock.at) == (None, None)
 
     # The user's own screen joining gets its fetch after all: one, the missed one's retry.
-    _, own = registry.subscribe_screen(user_id)
+    _, own = await registry.subscribe_screen(user_id)
     event, body = await asyncio.wait_for(receiver.get(), 2)
     assert event == "fetch" and '"retry"' in body
     clock.at += schedule.MIN_GAP_MS
@@ -354,17 +355,17 @@ async def test_the_users_screen_joining_a_quiet_scheduler_fetches_once(user_id):
 
     clock = Clock()
     registry = FeedRegistry(FeedStore(), FakeSender())
-    feed = registry.feed(user_id)
+    feed = await registry.feed(user_id)
     feed._clock = clock
     receiver = feed.attach_receiver(1)
     await feed._fetch("refresh", over_budget=False)
     receiver.get_nowait()
     feed.on_push(FeedPush(playing=False, title="t"))  # answered
     clock.at += 60_000
-    _, room = registry.subscribe_screen(user_id, room=True)
+    _, room = await registry.subscribe_screen(user_id, room=True)
     await asyncio.sleep(0.01)
     assert receiver.empty() and not feed.not_responding
-    _, own = registry.subscribe_screen(user_id)
+    _, own = await registry.subscribe_screen(user_id)
     event, body = await asyncio.wait_for(receiver.get(), 2)
     assert event == "fetch" and '"opened"' in body
     for queue in (room, own):

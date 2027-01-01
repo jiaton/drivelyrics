@@ -1,5 +1,9 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
+from sqlalchemy.exc import OperationalError
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import current_user, optional_user
 from app.auth.models import User
@@ -11,6 +15,8 @@ from app.spotify.poller import PollerRegistry
 from app.spotify.ports import QueuedTrack, SpotifyAuthError
 from app.spotify.schemas import SpotifyAppRequest, SpotifyStatusResponse
 from app.spotify.service import REDIRECT_URI, SpotifyAccounts, pending_states
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/spotify", tags=["spotify"])
 client = SpotifyApiClient()
@@ -36,17 +42,17 @@ def status(user: User = Depends(current_user)):
 
 
 @router.put("/app", response_model=SpotifyStatusResponse)
-def save_app(body: SpotifyAppRequest, user: User = Depends(current_user)):
-    accounts.save_app(user.id, body.client_id, body.client_secret)
-    pollers.restart(user.id)
-    return _status(user.id)
+async def save_app(body: SpotifyAppRequest, user: User = Depends(current_user)):
+    await run_in_threadpool(accounts.save_app, user.id, body.client_id, body.client_secret)
+    pollers.restart(user.id)  # async: it cancels a task and wakes open streams
+    return await run_in_threadpool(_status, user.id)
 
 
 @router.delete("/app", response_model=SpotifyStatusResponse)
-def remove_app(user: User = Depends(current_user)):
-    accounts.remove_app(user.id)
+async def remove_app(user: User = Depends(current_user)):
+    await run_in_threadpool(accounts.remove_app, user.id)
     pollers.restart(user.id)
-    return _status(user.id)
+    return await run_in_threadpool(_status, user.id)
 
 
 @router.get("/connect")
@@ -68,13 +74,17 @@ async def callback(
     # The state names who started the link; the browser finishing it must be them.
     if error or not code or state_user is None or user is None or user.id != state_user:
         return RedirectResponse("/?spotify=failed")
-    creds = accounts.credentials(user.id)
+    creds = await run_in_threadpool(accounts.credentials, user.id)
     if creds is None:
         return RedirectResponse("/?spotify=failed")
     try:
         bundle = await client.exchange_code(creds, code, REDIRECT_URI)
     except SpotifyAuthError:
         return RedirectResponse("/?spotify=bad-credentials")
-    accounts.save_token(user.id, bundle)
+    try:
+        await run_in_threadpool(accounts.save_token, user.id, bundle)
+    except OperationalError:  # the database stayed locked; the code is used up, so start over
+        log.exception("the Spotify link of user %s could not be saved", user.id)
+        return RedirectResponse("/?spotify=failed")
     pollers.restart(user.id)
     return RedirectResponse("/?spotify=connected")

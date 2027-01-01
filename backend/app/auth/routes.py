@@ -1,9 +1,12 @@
+import logging
 import re
+from collections.abc import Callable
 from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 from app.auth.adapter import GitHubOAuthClient, GoogleOAuthClient, ResendMailer
@@ -31,8 +34,10 @@ from app.auth.service import (
     user_for_google,
 )
 from app.core.config import settings
-from app.core.db import get_session
+from app.core.db import get_session, run_db
 from app.core.one_time_states import OneTimeStates
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 google = GoogleOAuthClient()
@@ -58,6 +63,20 @@ def _safe_next(next_path: str | None) -> str:
 
 def _signin_failed(err: SessionError) -> RedirectResponse:
     return RedirectResponse("/?signin=conflict" if isinstance(err, AccountConflict) else "/?signin=failed")
+
+
+async def _provider_sign_in(find_user: Callable[[Session], User], via: str, request: Request, next_path: str) -> RedirectResponse:
+    """After Google or GitHub said who this is: their account (made or linked if need be)
+    and a session for this browser."""
+    user_agent = request.headers.get("user-agent", "")
+    try:
+        token = await run_db(lambda db: create_session(db, find_user(db).id, via, user_agent))
+    except SessionError as err:
+        return _signin_failed(err)
+    except OperationalError:  # the database stayed locked; the provider's code is used up
+        log.exception("sign-in via %s could not be saved", via)
+        return RedirectResponse("/?signin=failed")
+    return signed_in(RedirectResponse(next_path, status_code=303), token)
 
 
 @router.get("/me", response_model=MeResponse)
@@ -86,18 +105,15 @@ async def google_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-    db: Session = Depends(get_session),
 ):
     next_path = oauth_states.consume(state) if state else None
     if error or not code or next_path is None:
         return RedirectResponse("/?signin=failed")
     try:
         identity = await google.identify(code, GOOGLE_REDIRECT_URI)
-        user = user_for_google(db, identity)
     except SessionError as err:
         return _signin_failed(err)
-    token = create_session(db, user.id, "google", request.headers.get("user-agent", ""))
-    return signed_in(RedirectResponse(next_path, status_code=303), token)
+    return await _provider_sign_in(lambda db: user_for_google(db, identity), "google", request, next_path)
 
 
 @router.get("/github/start")
@@ -114,20 +130,17 @@ async def github_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-    db: Session = Depends(get_session),
 ):
     next_path = oauth_states.consume(state) if state else None
     if error or not code or next_path is None:
         return RedirectResponse("/?signin=failed")
     try:
         identity = await github.identify(code, GITHUB_REDIRECT_URI)
-        user = user_for_github(db, identity)
     except SessionError as err:
         return _signin_failed(err)
     except httpx.HTTPError:
         return RedirectResponse("/?signin=failed")
-    token = create_session(db, user.id, "github", request.headers.get("user-agent", ""))
-    return signed_in(RedirectResponse(next_path, status_code=303), token)
+    return await _provider_sign_in(lambda db: user_for_github(db, identity), "github", request, next_path)
 
 
 _MAIL = {
