@@ -2,11 +2,13 @@
 sessions, like SpotifyAccounts, because the scheduler runs outside any request."""
 
 import hashlib
+import logging
 import secrets
 import time
 from dataclasses import dataclass
 
-from sqlmodel import Session, select
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, select, update
 
 from app.core.crypto import decrypt, encrypt
 from app.core.db import begin_write, engine
@@ -16,6 +18,8 @@ from app.feed.schemas import FeedSettingsUpdate
 TOKEN_PREFIX = "dlf_"
 MAX_TOKENS = 10
 _TOUCH_EVERY_SECONDS = 60.0  # last_used_at granularity: one write a minute, not per push
+
+log = logging.getLogger(__name__)
 
 
 class TooManyTokens(Exception):
@@ -81,18 +85,31 @@ class FeedStore:
             return row.name if row else None
 
     def user_for_token(self, token: str) -> int | None:
+        """Runs for every call a receiver makes: a plain read, except for the stamp."""
         if not token.startswith(TOKEN_PREFIX):
             return None
         with Session(engine) as db:
             row = db.exec(select(FeedToken).where(FeedToken.token_hash == _hash(token))).first()
             if row is None:
                 return None
-            now = time.time()
+            user_id, now = row.user_id, time.time()
             if row.last_used_at is None or now - row.last_used_at > _TOUCH_EVERY_SECONDS:
-                row.last_used_at = now
-                db.add(row)
-                db.commit()
-            return row.user_id
+                self._stamp(db, row.id, now)
+            return user_id
+
+    @staticmethod
+    def _stamp(db: Session, token_id: int, now: float) -> None:
+        """Records the token's last use. Only information for /feed, so a stamp that
+        can't be written (the write lock not free within SQLite's busy timeout) is
+        skipped, never an error for the receiver; its next call tries again."""
+        try:
+            begin_write(db)
+            # Not through the row: the token may have been revoked since it was read.
+            db.exec(update(FeedToken).where(FeedToken.id == token_id).values(last_used_at=now))
+            db.commit()
+        except OperationalError:
+            db.rollback()
+            log.warning("could not record the last use of feed token %s", token_id)
 
     def settings(self, user_id: int) -> FeedSettings:
         with Session(engine) as db:
@@ -100,6 +117,7 @@ class FeedStore:
 
     def update_settings(self, user_id: int, patch: FeedSettingsUpdate) -> FeedSettings:
         with Session(engine) as db:
+            begin_write(db)
             row = db.get(FeedSettings, user_id) or FeedSettings(user_id=user_id)
             for field, value in patch.model_dump(exclude_none=True).items():
                 setattr(row, field, value)

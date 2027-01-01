@@ -12,19 +12,21 @@ def get_preferences(session: Session, user_id: int) -> UserPreferences:
     prefs = session.get(UserPreferences, user_id)
     if prefs is None:
         try:
-            session.add(UserPreferences(user_id=user_id))
-            session.commit()
+            begin_write(session)  # the request has read already
+            if session.get(UserPreferences, user_id) is None:  # no concurrent first request made it
+                session.add(UserPreferences(user_id=user_id))
+            session.commit()  # either way: callers go on to await with this session
         except (IntegrityError, OperationalError):
-            # A concurrent first request created the row (IntegrityError), or committed
-            # after this session's read snapshot so SQLite (WAL) refuses the write
-            # ("database is locked"). Either way: start over and read what's there.
+            # The account was deleted meanwhile, or the write lock didn't come free in
+            # time: reading still answers, with the defaults.
             session.rollback()
         prefs = session.get(UserPreferences, user_id) or UserPreferences(user_id=user_id)
     return prefs
 
 
 def update_preferences(session: Session, user_id: int, patch: PreferencesUpdate) -> UserPreferences:
-    prefs = get_preferences(session, user_id)
+    begin_write(session)  # the request has read already
+    prefs = session.get(UserPreferences, user_id) or UserPreferences(user_id=user_id)
     for field, value in patch.model_dump(exclude_unset=True, exclude_none=True).items():
         setattr(prefs, field, value)
     session.add(prefs)
@@ -55,6 +57,7 @@ def track_offset(session: Session, user_id: int, track_id: str | None) -> int:
 
 def set_track_offset(session: Session, user_id: int, track_id: str, offset_ms: int) -> int:
     """Stores (or, for 0, deletes) the reader's timing for one track."""
+    begin_write(session)  # the request has read already
     row = session.get(TrackSyncOffset, (user_id, track_id))
     if offset_ms == 0:
         if row is not None:

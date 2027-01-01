@@ -12,6 +12,7 @@ import time
 
 from sqlmodel import Session, func, select
 
+from app.core.db import begin_write
 from app.lyrics.cantonese_model import written_for_cantonese
 from app.lyrics.jyutping import chinese_lyrics, colloquial_cantonese
 from app.lyrics.models import CantoneseVote, LyricsText, TrackMatch
@@ -25,15 +26,17 @@ async def _romanized(db: Session, sources: dict[str, LyricsSourcePort], text: Ly
     recorded. An error counts as "no" for now and isn't saved."""
     if text.romanized is not None:
         return text.romanized
-    if text.source not in sources:
+    source, song_id = text.source, text.song_id  # before the commit: reading them after it would open a new snapshot
+    if source not in sources:
         return False
     if db.in_transaction():
         db.commit()  # don't hold a read snapshot across the request (lyrics/service.end_read)
     try:
-        raw = await sources[text.source].fetch_raw_lyric(text.song_id)
+        raw = await sources[source].fetch_raw_lyric(song_id)
     except Exception:
-        log.exception("re-reading %s:%s for its romanization failed", text.source, text.song_id)
+        log.exception("re-reading %s:%s for its romanization failed", source, song_id)
         return False
+    begin_write(db)
     text.romanized = raw.romanized
     db.add(text)
     db.commit()
@@ -78,6 +81,7 @@ async def is_cantonese(
 
 
 def vote_cantonese(db: Session, track_id: str, cantonese: bool, user_id: int) -> None:
+    begin_write(db)  # the request has read already
     vote = db.get(CantoneseVote, (user_id, track_id)) or CantoneseVote(
         user_id=user_id, spotify_track_id=track_id, cantonese=cantonese, updated_at=0
     )

@@ -1,12 +1,17 @@
 import hashlib
+import logging
 import secrets
 import time
 
-from sqlmodel import Session, select
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, delete, select, update
 
 from app.auth.models import AuthSession, User
 from app.auth.ports import GitHubIdentity, GoogleIdentity
 from app.core.config import settings
+from app.core.db import begin_write
+
+log = logging.getLogger(__name__)
 
 COOKIE_NAME = "lyric_session"
 # Sessions never expire server-side; the cookie is what a browser might drop. Chrome
@@ -38,7 +43,8 @@ def create_session(db: Session, user_id: int, via: str, user_agent: str = "") ->
 
 
 def resolve_session(db: Session, token: str) -> tuple[User, bool] | None:
-    """The session's user, and whether the cookie is due to be re-issued."""
+    """The session's user, and whether the cookie is due to be re-issued. Runs for every
+    signed-in request: a plain read, except for the daily touch."""
     row = db.get(AuthSession, _hash(token))
     if row is None:
         return None
@@ -48,17 +54,28 @@ def resolve_session(db: Session, token: str) -> tuple[User, bool] | None:
     now = time.time()
     refresh = now - row.last_seen_at > COOKIE_REFRESH_AFTER
     if refresh:
-        row.last_seen_at = now
-        db.add(row)
-        db.commit()
+        _touch(db, row.token_hash, row.user_id, now)
     return user, refresh
 
 
-def delete_session(db: Session, token: str) -> None:
-    row = db.get(AuthSession, _hash(token))
-    if row is not None:
-        db.delete(row)
+def _touch(db: Session, token_hash: str, user_id: int, now: float) -> None:
+    """Records that the session is in use. If that can't be written (the write lock not
+    free within SQLite's busy timeout) it is skipped, never an error for the request;
+    the next one tries again."""
+    try:
+        begin_write(db)
+        # Not through the row: the session may have been signed out since it was read.
+        db.exec(update(AuthSession).where(AuthSession.token_hash == token_hash).values(last_seen_at=now))
         db.commit()
+    except OperationalError:
+        db.rollback()
+        log.warning("could not record the last use of a session of user %s", user_id)
+
+
+def delete_session(db: Session, token: str) -> None:
+    begin_write(db)
+    db.exec(delete(AuthSession).where(AuthSession.token_hash == _hash(token)))
+    db.commit()
 
 
 def session_id(row: AuthSession) -> str:
@@ -77,15 +94,16 @@ def list_sessions(db: Session, user_id: int) -> list[AuthSession]:
 
 
 def delete_user_session(db: Session, user_id: int, sid: str) -> bool:
-    for row in list_sessions(db, user_id):
-        if session_id(row) == sid:
-            db.delete(row)
-            db.commit()
-            return True
-    return False
+    begin_write(db)  # the request has read already
+    row = next((r for r in list_sessions(db, user_id) if session_id(r) == sid), None)
+    if row is not None:
+        db.delete(row)
+    db.commit()
+    return row is not None
 
 
 def delete_all_sessions(db: Session, user_id: int) -> int:
+    begin_write(db)  # the request has read already
     rows = list_sessions(db, user_id)
     for row in rows:
         db.delete(row)

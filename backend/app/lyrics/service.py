@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from sqlmodel import Session, select
 
+from app.core.db import begin_write
 from app.lyrics.cantonese import is_cantonese
 from app.lyrics.jyutping import line_jyutping
 from app.lyrics.lrc_parser import is_synced, parse_lyrics
@@ -162,7 +163,8 @@ class LyricsService:
     async def _finish(self, db: Session, track_id: str, row: TrackMatch | None, text: LyricsText, user_id: int | None = None) -> LyricsResult:
         return self._result(row, text, cantonese=await is_cantonese(db, self._sources, track_id, text, user_id))
 
-    def _save(self, db: Session, track: TrackInfo, source: str, song_id: str, manual: bool, user_id: int | None) -> TrackMatch:
+    def _put(self, db: Session, track: TrackInfo, source: str, song_id: str, manual: bool, user_id: int | None) -> TrackMatch:
+        """Sets the track's row for `source`; the caller commits."""
         row = db.get(TrackMatch, (track.track_id, source)) or TrackMatch(
             spotify_track_id=track.track_id, source=source, title="", artist="", match_version=0, updated_at=0
         )
@@ -170,7 +172,6 @@ class LyricsService:
         row.match_version, row.manual, row.chosen_by = MATCH_VERSION, manual, user_id
         row.updated_at = time.time()
         db.add(row)
-        db.commit()
         return row
 
     async def _lyrics_of(self, db: Session, row: TrackMatch) -> LyricsText | None:
@@ -213,7 +214,8 @@ class LyricsService:
                         log.exception("lyrics lookup via %s failed", source.name)
                         self.counters[f"error:{source.name}"] += 1
                         continue
-                    row = self._save(db, track, source.name, song_id, manual=False, user_id=None)
+                    row = self._put(db, track, source.name, song_id, manual=False, user_id=None)
+                    db.commit()
                 if text := await self._lyrics_of(db, row):
                     self._count(searched, row.source, prefetch)
                     return await self._finish(db, track.track_id, row, text, user_id)
@@ -245,15 +247,16 @@ class LyricsService:
         text = await self._text(db, source, song_id)
         if not parse_lyrics(text.lrc_text, text.synced):
             raise NoLyrics(f"{source}:{song_id}")
+        begin_write(db)  # cached lyrics: the request's snapshot is still open. No await until the commit.
         row = db.get(TrackMatch, (track.track_id, source))
         if row is None or row.manual or row.source_song_id != song_id or not text.synced:
             # A different answer than this source's automatic match: a correction.
             # (Re-picking the automatic match itself, e.g. to switch source, changes
             # nothing for anyone else and isn't one — unless its lyrics are untimed:
             # automatic matching never shows those, so picking them is what makes them shown.)
-            row = self._save(db, track, source, song_id, manual=True, user_id=user_id)
+            row = self._put(db, track, source, song_id, manual=True, user_id=user_id)
         if wrong_source and wrong_source != source:
-            self._save(db, track, wrong_source, "", manual=True, user_id=user_id)
+            self._put(db, track, wrong_source, "", manual=True, user_id=user_id)
         pin = db.get(UserTrackSource, (user_id, track.track_id)) or UserTrackSource(
             user_id=user_id, spotify_track_id=track.track_id, source=source, updated_at=0
         )
